@@ -16,8 +16,34 @@ if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-# Configuration
+import subprocess
+import sys
+import os
+import shutil
+import time
+from pathlib import Path
+
+# Force UTF-8 output on Windows
+if sys.platform == "win32":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+# Kill any stale Java/Gradle processes from previous builds
+print("\nCleaning stale processes from previous builds...")
+try:
+    subprocess.run(["taskkill", "/f", "/im", "java.exe"], capture_output=True, timeout=10)
+    print("  Killed java.exe processes")
+except Exception:
+    print("  No java.exe processes to kill")
+try:
+    subprocess.run(["taskkill", "/f", "/im", "dart.exe"], capture_output=True, timeout=10)
+    print("  Killed dart.exe processes")
+except Exception:
+    print("  No dart.exe processes to kill")
+
 PROJECT_ROOT = Path(".").resolve()
+
+# Keystore path
 KEYSTORE_PATH = PROJECT_ROOT / "keystore.jks"
 
 # Read version from version.py
@@ -36,7 +62,7 @@ print("=" * 70)
 print("APK BUILD FOR ANDROID 15 (API 35) - FARM TREE MANAGER")
 print("=" * 70)
 print(f"Project: Farm Tree Manager v{APP_VERSION}")
-print(f"Build Number: 56")
+print(f"Build Number: 57")
 print(f"Target Android: API 35 (Android 15)")
 print(f"Architecture: arm64-v8a")
 print(f"JAVA_HOME: {_JAVA_HOME}")
@@ -68,7 +94,7 @@ build_cmd = [
     "--android-signing-key-store-password", "FarmTree2026!",
     "--android-signing-key-password", "FarmTree2026!",
     "--android-signing-key-alias", "farmtree",
-    "--build-number", "56",
+    "--build-number", "57",
     "--build-version", APP_VERSION,
     "--arch", "arm64-v8a",
     "--split-per-abi",
@@ -85,12 +111,12 @@ print(f"\nStarting build process...")
 print(f"This may take 15-60 minutes. Please wait...")
 
 def _finalize_apk(project_root, app_version):
-    apk_dir = project_root / "build" / "apk"
+    apk_dir = project_root / "build" / "flutter" / "build" / "app" / "outputs" / "apk" / "release"
     versioned_name = f"FarmTree-v{app_version}-arm64-v8a.apk"
     print(f"\n" + "=" * 70)
     print("FINALIZING APK")
     print("=" * 70)
-    # Gradle may keep building the APK after this script times out, so poll
+    # Gradle may keep building the APK after this script exits, so poll
     # for the produced APK and always rename it with the version number.
     deadline = time.time() + 40 * 60
     apk = None
@@ -109,7 +135,7 @@ def _finalize_apk(project_root, app_version):
         print(f"Looking in: {apk_dir}")
         print("=" * 70)
         return False
-    target = apk.parent / versioned_name
+    target = project_root / "build" / "apk" / versioned_name
     if apk.name != versioned_name:
         if target.exists():
             target.unlink()
@@ -126,7 +152,7 @@ def _finalize_apk(project_root, app_version):
     print(f"Target Android Version: API 35 (Android 15)")
     print(f"Architecture: ARM64-v8a (64-bit)")
     print(f"Application ID: kouljihate.farmtree")
-    print(f"Version Code: 56")
+    print(f"Version Code: 57")
     print(f"Version Name: {app_version}")
     print(f"Signing: farmtree keystore")
     print(f"Min SDK: 24")

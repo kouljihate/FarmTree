@@ -3,7 +3,7 @@ from flet import (
     Container, Text, Row, Column, ListView, Card, ListTile, IconButton,
     Icon, Icons, Colors, Padding, Margin, BorderRadius, FontWeight,
     CrossAxisAlignment, MainAxisAlignment, ProgressRing, BottomAppBar,
-    Stack, alignment,
+    Stack, alignment, TextStyle,
 )
 from app.config import STATUS_LOOKUP
 from app.database import get_trees_slice, search_trees, count_trees, invalidate_cache, _enrich_tree
@@ -16,6 +16,85 @@ class TreeListView:
         self.PAGE_CHUNK = 1000
         self.current_page = 0
         self._is_loading = False
+        self.sort_options = ['Tree Code', 'Kind', 'Variety', 'Status', 'Last Visit']
+        self.sort_by = 'last_visit_dt'  # default sort
+
+
+    def _create_tree_card(self, tree: dict):
+        from app.database import _enrich_tree
+        enriched = _enrich_tree(tree)
+        last_photo = enriched.get('last_photo')
+
+        if last_photo and last_photo.get('b64'):
+            from flet import Image
+            photo_control = Image(
+                src_base64=last_photo['b64'],
+                width=60,
+                height=60,
+                fit='cover',
+                border_radius=8,
+            )
+        else:
+            from flet import Container, Icon
+            photo_control = Container(
+                content=Icon(Icons.PARK, size=40, color='GREY_300'),
+                width=60,
+                height=60,
+                alignment='center',
+            )
+
+        tree_code = tree.get('tree_code', '')
+        kind = tree.get('kind', '')
+        variety = tree.get('variety', '')
+        last_status = tree.get('last_status', '')
+
+        from app.config import STATUS_LOOKUP
+        status_text = STATUS_LOOKUP.get(last_status, last_status) if last_status else ''
+
+        from flet import Text, Row, Column, Icons, FontWeight, BorderRadius, Radius, Padding, Margin
+        from flet.controls.nested_row import Row as FletRow
+        from flet.controls.column import Column as FletColumn
+
+        title_text = Text(
+            tree_code or 'unknown',
+            size=12,
+            weight=FontWeight.BOLD,
+            font_family=self._font(),
+        )
+
+        subtitle_text = Text(
+            f'{kind} {variety}'.strip() or 'no details',
+            size=11,
+            color='GREY_600',
+            font_family=self._font(),
+        )
+
+        status_row = Row([
+            Icon(
+                Icons.CHECK_CIRCLE if last_status == 'healthy' else Icons.ERROR,
+                size=12,
+                color='GREEN_700' if last_status == 'healthy' else 'RED_600',
+            ),
+            Text(status_text or 'unknown', size=11, color='GREY_600', font_family=self._font()),
+        ], spacing=4)
+
+        card = Card(
+            content=Container(
+                content=Row([
+                    photo_control,
+                    Column([
+                        title_text,
+                        subtitle_text,
+                        status_row,
+                    ], spacing=2, expand=True),
+                ], padding=Padding(8, 8, 8, 8), spacing=8),
+                width=160,
+                padding=Padding(0),
+            ),
+            elevation=2,
+            margin=Margin(0, 0, 4, 0),
+        )
+        return card
 
     def t(self, key: str) -> str:
         return self.app.t(key)
@@ -39,11 +118,11 @@ class TreeListView:
         self.sort_dropdown = ft.Dropdown(
             options=[ft.dropdown.Option(opt) for opt in self.sort_options],
             value=self.sort_by,
-            on_change=self._on_sort_change,
             width=120,
             border=ft.InputBorder.OUTLINE,
             text_style=TextStyle(font_family=self._font()),
         )
+        self.sort_dropdown.on_change = self._on_sort_change
         self.pagination_controls = Row([
             IconButton(icon=Icons.CHEVRON_LEFT, on_click=lambda _: self.prev_page(), disabled=True),
             Text(self.t("page") + "1 / 1", size=14, font_family=self._font()),
