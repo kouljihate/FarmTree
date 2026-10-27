@@ -1,3 +1,7 @@
+# Everything stays on-device while this is True. Set to False to enable the
+# opt-in Firestore backend (FARMTREE_STORAGE=firestore).
+LOCAL_ONLY = True
+
 TREE_KINDS = [
     "Cherry",
     "Prunes",

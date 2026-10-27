@@ -1,14 +1,114 @@
 import flet as ft
 from flet import (
-    Card, Container, Text, Image, Row, Column, ListView,
+    Card, Container, Text, Image, Row, Column, ListView, Icon, Icons,
     Colors, Padding, BorderRadius, FontWeight, MainAxisAlignment,
     CrossAxisAlignment, BoxFit,
 )
 from app.config import STATUS_LOOKUP
 
+AR_FONT = "VIP-Rawy"
+AR_BOLD_FONT = "VIP-Rawy-Bold"
+LATIN_FONT = "Comfortaa"
+LATIN_BOLD_FONT = "Comfortaa-Bold"
+LATIN_LIGHT_FONT = "Comfortaa-Light"
+
+KIND_LABELS = {
+    "Cherry": {"ar": "كرز", "fr": "Cerise"},
+    "Prunes": {"ar": "برقوق", "fr": "Prune"},
+    "Nectarine": {"ar": "نكتارين", "fr": "Nectarine"},
+    "Peach": {"ar": "خوخ", "fr": "Pêche"},
+    "Citrus": {"ar": "حمضيات", "fr": "Agrumes"},
+    "Figue": {"ar": "تين", "fr": "Figue"},
+}
+
+STATUS_LABELS = {
+    "Healthy": {"ar": "سليمة", "fr": "Saine"},
+    "Needs Water": {"ar": "تحتاج ماء", "fr": "Besoin d'eau"},
+    "Needs Fertilizer": {"ar": "تحتاج سماد", "fr": "Besoin d'engrais"},
+    "Diseased": {"ar": "مصابة بمرض", "fr": "Malade"},
+    "Pest Infestation": {"ar": "إصابة حشرية", "fr": "Infestation de ravageurs"},
+    "Pruned": {"ar": "مقلمة", "fr": "Taillée"},
+    "Damaged": {"ar": "تالفة", "fr": "Endommagée"},
+    "Dead": {"ar": "ميتة", "fr": "Morte"},
+    "Flowering": {"ar": "مزهرة", "fr": "En fleurs"},
+    "Fruiting": {"ar": "مثمرة", "fr": "En fruits"},
+    "New Planting": {"ar": "غرس جديد", "fr": "Nouvelle plantation"},
+}
+
+
+def localized_kind(kind: str, lang: str) -> str:
+    if not kind:
+        return ""
+    if lang == "ar":
+        return KIND_LABELS.get(kind, {}).get("ar", kind)
+    if lang == "fr":
+        return KIND_LABELS.get(kind, {}).get("fr", kind)
+    return kind
+
+
+def localized_status(status: str, lang: str) -> str:
+    if not status:
+        return ""
+    if lang == "ar":
+        return STATUS_LABELS.get(status, {}).get("ar", status)
+    if lang == "fr":
+        return STATUS_LABELS.get(status, {}).get("fr", status)
+    return status
+
+
+def arabic_text(text: str, size: int = 14, color=None, bold: bool = False, **kwargs) -> Text:
+    return Text(
+        text,
+        size=size,
+        color=color,
+        font_family=AR_BOLD_FONT if bold else AR_FONT,
+        **kwargs,
+    )
+
+
+def latin_text(text: str, size: int = 14, color=None, bold: bool = False, **kwargs) -> Text:
+    return Text(
+        text,
+        size=size,
+        color=color,
+        font_family=LATIN_BOLD_FONT if bold else LATIN_FONT,
+        **kwargs,
+    )
+
+
+def text_pair(
+    ar_text: str,
+    second_text: str,
+    size: int = 14,
+    secondary_size: int = None,
+    color=None,
+    secondary_color=None,
+    bold: bool = False,
+    secondary_bold: bool = False,
+    align=None,
+    spacing: int = 0,
+) -> Column:
+    """Arabic on top in VIP-Rawy, the second language below in Comfortaa."""
+    return Column(
+        [
+            arabic_text(ar_text, size=size, color=color, bold=bold, text_align=align),
+            latin_text(
+                second_text,
+                size=secondary_size or max(size - 3, 9),
+                color=secondary_color if secondary_color is not None else (color or Colors.GREY_700),
+                bold=bold or secondary_bold,
+                text_align=align,
+            ),
+        ],
+        spacing=spacing,
+        tight=True,
+    )
+
+
 TRANSLATIONS = {
     "en": {
         "app_title": "Farm Tree Manager",
+        "tagline": "Managing your orchards with care",
         "nav_trees": "Trees",
         "nav_add": "Add",
         "nav_settings": "Settings",
@@ -53,6 +153,7 @@ TRANSLATIONS = {
         "close": "Close",
         "yes": "Yes",
         "no": "No",
+        "ok": "OK",
         "settings": "Settings",
         "help": "Help",
         "help_subtitle": "Learn how to use the app",
@@ -61,9 +162,15 @@ TRANSLATIONS = {
         "view_logs": "View Logs",
         "view_logs_subtitle": "Check app logs for troubleshooting",
         "language": "Language",
-        "language_subtitle": "Change app language",
+        "language_subtitle": "Arabic on top, second language below",
+        "secondary_language": "Second Language",
+        "secondary_language_sub": "English or French",
+        "bilingual_note": "Arabic stays on top in every label",
+        "english": "English",
+        "french": "French",
         "total_trees": "Total Trees: ",
         "searched_trees": "Searched Trees: ",
+        "trees_with_visits": "Trees with visits",
         "heatmap_title": "Tree Density Heatmap",
         "barchart_title": "Trees per Sector",
         "no_tree_available": "No Tree Available",
@@ -97,12 +204,14 @@ TRANSLATIONS = {
         "gps_captured": "GPS coordinates captured",
         "gps_unavailable": "GPS location unavailable",
         "camera_not_available": "Camera not available on this platform",
+        "no_camera_found": "No camera found",
         "photo_captured": "Photo captured!",
         "camera_error": "Camera error: ",
         "tree_added": "Tree added successfully!",
         "tree_added_next": "Tree added! Ready for next.",
         "tree_updated": "Tree updated successfully!",
         "tree_deleted": "Tree deleted",
+        "status_updated": "Status updated",
         "error_saving": "Error saving tree",
         "error_updating": "Error updating tree",
         "error_deleting": "Error deleting tree",
@@ -111,6 +220,7 @@ TRANSLATIONS = {
         "tree_code_required": "Tree code is required",
         "kind_required_msg": "Kind is required",
         "status_required_msg": "Status is required",
+        "visit_status_required": "Visit status is required to save photos",
         "sector_positive": "Sector must be a positive number",
         "zone_positive": "Zone must be a positive number",
         "row_positive": "Row must be a positive number",
@@ -123,9 +233,43 @@ TRANSLATIONS = {
         "audio_recorded": "Audio recorded",
         "record_failed": "Recording failed",
         "permission_denied": "Microphone permission denied",
+        "code_label": "Code",
+        "kind_label": "Kind",
+        "variety_label": "Variety",
+        "location_label": "Location",
+        "notes_label": "Notes",
+        "no_notes": "No notes",
+        "no_location": "No location",
+        "no_visits": "No visits",
+        "photos_title": "Photos",
+        "visit_history_title": "Visit History",
+        "playing_audio": "Playing Audio",
+        "playing": "Playing...",
+        "stop": "Stop",
+        "clear": "Clear",
+        "copy": "Copy",
+        "export": "Export",
+        "share": "Share",
+        "share_whatsapp": "Share to WhatsApp",
+        "sort": "Sort",
+        "search_clear": "Clear search",
+        "logs_cleared": "Logs cleared",
+        "export_failed": "Export failed",
+        "exported_to": "Exported to",
+        "copied": "Logs copied to clipboard",
+        "copy_failed": "Could not copy logs",
+        "clipboard_unavailable": "Clipboard not available",
+        "no_logs": "No logs to share",
+        "error_title": "Error",
+        "sort_last_visit": "Last Visit",
+        "sort_tree_code": "Tree Code",
+        "sort_kind": "Kind",
+        "sort_variety": "Variety",
+        "sort_status": "Status",
     },
     "ar": {
         "app_title": "مدير أشجار المزرعة",
+        "tagline": "ندير بساتينك بعناية",
         "nav_trees": "الأشجار",
         "nav_add": "إضافة",
         "nav_settings": "الإعدادات",
@@ -170,6 +314,7 @@ TRANSLATIONS = {
         "close": "إغلاق",
         "yes": "نعم",
         "no": "لا",
+        "ok": "موافق",
         "settings": "الإعدادات",
         "help": "المساعدة",
         "help_subtitle": "تعرف على كيفية استخدام التطبيق",
@@ -178,9 +323,15 @@ TRANSLATIONS = {
         "view_logs": "عرض السجلات",
         "view_logs_subtitle": "تحقق من سجلات التطبيق لحل المشكلات",
         "language": "اللغة",
-        "language_subtitle": "تغيير لغة التطبيق",
+        "language_subtitle": "العربية أعلى، واللغة الثانية أسفل",
+        "secondary_language": "اللغة الثانية",
+        "secondary_language_sub": "الإنجليزية أو الفرنسية",
+        "bilingual_note": "تبقى العربية أعلى في كل التسميات",
+        "english": "الإنجليزية",
+        "french": "الفرنسية",
         "total_trees": "إجمالي الأشجار: ",
         "searched_trees": "الأشجار المُبحث عنها: ",
+        "trees_with_visits": "أشجار لها زيارات",
         "heatmap_title": "خريطة كثافة الأشجار",
         "barchart_title": "الأشجار حسب القطاع",
         "no_tree_available": "لا توجد أشجار متاحة",
@@ -195,7 +346,7 @@ TRANSLATIONS = {
         "help_text_2": "اضغط على بطاقة الشجرة لعرض تفاصيلها.",
         "help_text_3": "اضغط مطولاً على شجرة للإجراءات السريعة.",
         "help_text_4": "استخدم شريط البحث للعثور على الأشجار.",
-        "help_text_5": "تتبع الزيارات وحدّح حالة الشجرة.",
+        "help_text_5": "تتبع الزيارات وحدّث حالة الشجرة.",
         "help_text_6": "يمكن إضافة صور وملاحظات لكل زيارة.",
         "about_title": "حول",
         "about_desc": "تطبيق إدارة أشجار المزرعة لتتبع صحة الأشجار والزيارات والصيانة.",
@@ -214,12 +365,14 @@ TRANSLATIONS = {
         "gps_captured": "تم التقاط إحداثيات GPS",
         "gps_unavailable": "موقع GPS غير متاح",
         "camera_not_available": "الكاميرا غير متاحة على هذه المنصة",
+        "no_camera_found": "لم يتم العثور على كاميرا",
         "photo_captured": "تم التقاط الصورة!",
         "camera_error": "خطأ في الكاميرا: ",
         "tree_added": "تمت إضافة الشجرة بنجاح!",
         "tree_added_next": "تمت الإضافة! جاهز للتالي.",
         "tree_updated": "تم تحديث الشجرة بنجاح!",
         "tree_deleted": "تم حذف الشجرة",
+        "status_updated": "تم تحديث الحالة",
         "error_saving": "خطأ في حفظ الشجرة",
         "error_updating": "خطأ في تحديث الشجرة",
         "error_deleting": "خطأ في حذف الشجرة",
@@ -228,6 +381,7 @@ TRANSLATIONS = {
         "tree_code_required": "رمز الشجرة مطلوب",
         "kind_required_msg": "النوع مطلوب",
         "status_required_msg": "الحالة مطلوبة",
+        "visit_status_required": "حالة الزيارة مطلوبة لحفظ الصور",
         "sector_positive": "يجب أن يكون القطاع رقماً موجباً",
         "zone_positive": "يجب أن تكون المنطقة رقماً موجباً",
         "row_positive": "يجب أن يكون الصف رقماً موجباً",
@@ -240,17 +394,214 @@ TRANSLATIONS = {
         "audio_recorded": "تم تسجيل الصوت",
         "record_failed": "فشل التسجيل",
         "permission_denied": "تم رفض إذن الميكروفون",
+        "code_label": "الرمز",
+        "kind_label": "النوع",
+        "variety_label": "الصنف",
+        "location_label": "الموقع",
+        "notes_label": "ملاحظات",
+        "no_notes": "لا توجد ملاحظات",
+        "no_location": "لا يوجد موقع",
+        "no_visits": "لا توجد زيارات",
+        "photos_title": "الصور",
+        "visit_history_title": "سجل الزيارات",
+        "playing_audio": "تشغيل الصوت",
+        "playing": "جارٍ التشغيل...",
+        "stop": "إيقاف",
+        "clear": "مسح",
+        "copy": "نسخ",
+        "export": "تصدير",
+        "share": "مشاركة",
+        "share_whatsapp": "مشاركة عبر واتساب",
+        "sort": "ترتيب",
+        "search_clear": "مسح البحث",
+        "logs_cleared": "تم مسح السجلات",
+        "export_failed": "فشل التصدير",
+        "exported_to": "تم التصدير إلى",
+        "copied": "تم نسخ السجلات إلى الحافظة",
+        "copy_failed": "تعذر نسخ السجلات",
+        "clipboard_unavailable": "الحافظة غير متاحة",
+        "no_logs": "لا توجد سجلات للمشاركة",
+        "error_title": "خطأ",
+        "sort_last_visit": "آخر زيارة",
+        "sort_tree_code": "رمز الشجرة",
+        "sort_kind": "النوع",
+        "sort_variety": "الصنف",
+        "sort_status": "الحالة",
+    },
+    "fr": {
+        "app_title": "Gestionnaire d'arbres fruitiers",
+        "tagline": "Gérer vos vergers avec soin",
+        "nav_trees": "Arbres",
+        "nav_add": "Ajouter",
+        "nav_settings": "Réglages",
+        "search_hint": "Rechercher des arbres… (utilisez | pour ET)",
+        "search": "Rechercher",
+        "refresh": "Actualiser",
+        "statistics": "Statistiques",
+        "add_new_tree": "Ajouter un arbre",
+        "tree_details": "Détails de l'arbre",
+        "photo": "Photo",
+        "location": "Emplacement",
+        "take_photo": "Prendre une photo",
+        "no_photo": "Aucune photo",
+        "sector": "Secteur",
+        "zone": "Zone",
+        "row": "Rangée",
+        "tree": "Arbre",
+        "tree_code": "Code de l'arbre",
+        "tree_code_hint": "Généré à partir de secteur/zone/rangée/arbre",
+        "kind": "Type",
+        "kind_required": "Type *",
+        "variety": "Variété",
+        "variety_hint": "Choisir une variété",
+        "status": "Statut",
+        "status_required": "Statut *",
+        "notes": "Notes",
+        "save_tree": "Enregistrer l'arbre",
+        "save_next": "Enregistrer et suivant",
+        "edit_tree": "Modifier l'arbre",
+        "visit_history": "Historique des visites",
+        "add_new_visit": "Ajouter une visite",
+        "visit_status": "Statut de la visite *",
+        "visit_notes": "Notes de la visite",
+        "visit_photos": "Photos de la visite",
+        "add_photos": "Ajouter des photos",
+        "save_changes": "Enregistrer les modifications",
+        "delete_tree": "Supprimer l'arbre",
+        "edit": "Modifier",
+        "new_visit": "Nouvelle visite",
+        "delete": "Supprimer",
+        "cancel": "Annuler",
+        "close": "Fermer",
+        "yes": "Oui",
+        "no": "Non",
+        "ok": "OK",
+        "settings": "Réglages",
+        "help": "Aide",
+        "help_subtitle": "Apprenez à utiliser l'application",
+        "about": "À propos",
+        "about_subtitle": "Gestionnaire d'arbres fruitiers v",
+        "view_logs": "Voir les journaux",
+        "view_logs_subtitle": "Consultez les journaux pour le dépannage",
+        "language": "Langue",
+        "language_subtitle": "L'arabe en haut, la deuxième langue en bas",
+        "secondary_language": "Deuxième langue",
+        "secondary_language_sub": "Anglais ou français",
+        "bilingual_note": "L'arabe reste en haut dans chaque libellé",
+        "english": "Anglais",
+        "french": "Français",
+        "total_trees": "Total des arbres : ",
+        "searched_trees": "Arbres trouvés : ",
+        "trees_with_visits": "Arbres avec visites",
+        "heatmap_title": "Carte de densité des arbres",
+        "barchart_title": "Arbres par secteur",
+        "no_tree_available": "Aucun arbre disponible",
+        "no_trees_found": "Aucun arbre trouvé",
+        "tap_to_add": "Appuyez sur + pour ajouter votre premier arbre",
+        "loading": "Chargement des arbres…",
+        "loading_sub": "Veuillez patienter pendant la collecte des données",
+        "page": "Page ",
+        "back": "Retour",
+        "help_title": "Aide",
+        "help_text_1": "Appuyez sur + pour ajouter un arbre.",
+        "help_text_2": "Appuyez sur une carte pour voir les détails.",
+        "help_text_3": "Appuyez longuement sur un arbre pour les actions rapides.",
+        "help_text_4": "Utilisez la barre de recherche pour trouver un arbre.",
+        "help_text_5": "Suivez les visites et mettez à jour le statut.",
+        "help_text_6": "Des photos et des notes peuvent être ajoutées à chaque visite.",
+        "about_title": "À propos",
+        "about_desc": "Application de gestion des arbres pour suivre la santé, les visites et l'entretien.",
+        "logs_title": "Journaux",
+        "confirm_delete": "Voulez-vous vraiment supprimer cet arbre et toutes ses visites ?",
+        "delete_title": "Supprimer l'arbre",
+        "actions": "Actions",
+        "edit_action": "Modifier l'arbre",
+        "quick_status": "Changement rapide de statut",
+        "view_history": "Voir l'historique",
+        "delete_action": "Supprimer l'arbre",
+        "change_status": "Changer le statut",
+        "get_gps": "Obtenir la position GPS",
+        "taking_photo": "Prise de photo…",
+        "gps_getting": "Obtention de la position GPS…",
+        "gps_captured": "Coordonnées GPS enregistrées",
+        "gps_unavailable": "Position GPS indisponible",
+        "camera_not_available": "Caméra indisponible sur cette plateforme",
+        "no_camera_found": "Aucune caméra trouvée",
+        "photo_captured": "Photo prise !",
+        "camera_error": "Erreur de caméra : ",
+        "tree_added": "Arbre ajouté avec succès !",
+        "tree_added_next": "Arbre ajouté ! Prêt pour le suivant.",
+        "tree_updated": "Arbre mis à jour avec succès !",
+        "tree_deleted": "Arbre supprimé",
+        "status_updated": "Statut mis à jour",
+        "error_saving": "Erreur lors de l'enregistrement",
+        "error_updating": "Erreur lors de la mise à jour",
+        "error_deleting": "Erreur lors de la suppression",
+        "error_loading": "Erreur lors du chargement",
+        "error_stats": "Erreur lors du chargement des statistiques",
+        "tree_code_required": "Le code de l'arbre est requis",
+        "kind_required_msg": "Le type est requis",
+        "status_required_msg": "Le statut est requis",
+        "visit_status_required": "Le statut de la visite est requis pour enregistrer les photos",
+        "sector_positive": "Le secteur doit être un nombre positif",
+        "zone_positive": "La zone doit être un nombre positif",
+        "row_positive": "La rangée doit être un nombre positif",
+        "tree_positive": "Le numéro d'arbre doit être un nombre positif",
+        "error_saving_photo": "Erreur lors de l'enregistrement de la photo",
+        "note_audio": "Note audio",
+        "record_audio": "Enregistrer l'audio",
+        "stop_recording": "Arrêter",
+        "recording": "Enregistrement",
+        "audio_recorded": "Audio enregistré",
+        "record_failed": "Échec de l'enregistrement",
+        "permission_denied": "Autorisation du microphone refusée",
+        "code_label": "Code",
+        "kind_label": "Type",
+        "variety_label": "Variété",
+        "location_label": "Emplacement",
+        "notes_label": "Notes",
+        "no_notes": "Aucune note",
+        "no_location": "Aucun emplacement",
+        "no_visits": "Aucune visite",
+        "photos_title": "Photos",
+        "visit_history_title": "Historique des visites",
+        "playing_audio": "Lecture audio",
+        "playing": "Lecture…",
+        "stop": "Arrêter",
+        "clear": "Effacer",
+        "copy": "Copier",
+        "export": "Exporter",
+        "share": "Partager",
+        "share_whatsapp": "Partager sur WhatsApp",
+        "sort": "Trier",
+        "search_clear": "Effacer la recherche",
+        "logs_cleared": "Journaux effacés",
+        "export_failed": "Échec de l'exportation",
+        "exported_to": "Exporté vers",
+        "copied": "Journaux copiés dans le presse-papiers",
+        "copy_failed": "Impossible de copier les journaux",
+        "clipboard_unavailable": "Presse-papiers indisponible",
+        "no_logs": "Aucun journal à partager",
+        "error_title": "Erreur",
+        "sort_last_visit": "Dernière visite",
+        "sort_tree_code": "Code de l'arbre",
+        "sort_kind": "Type",
+        "sort_variety": "Variété",
+        "sort_status": "Statut",
     },
 }
 
 
-def build_visit_card(visit: dict, photo_size: int = 50) -> Card:
+def build_visit_card(app, visit: dict, photo_size: int = 50) -> Card:
     status = visit.get("status", "")
     color = STATUS_LOOKUP.get(status, Colors.GREY)
     photos = visit.get("photos", [])
     audio_b64 = visit.get("audio", "")
+    notes = (visit.get("notes") or "").strip()
 
     def _photo_src(p):
+        if not p:
+            return ""
         if p.startswith("data:") or p.startswith("http") or p.startswith("/"):
             return p
         return f"data:image/jpeg;base64,{p}"
@@ -266,23 +617,41 @@ def build_visit_card(visit: dict, photo_size: int = 50) -> Card:
     if audio_b64:
         audio_row = Row([
             Icon(Icons.AUDIOTRACK, size=14, color=Colors.GREEN_700),
-            Text("Audio note", size=11, color=Colors.GREEN_700, font_family="Comfortaa"),
+            app.dtext("note_audio", size=11, secondary_size=9, color=Colors.GREEN_700, secondary_color=Colors.GREEN_700),
         ], spacing=4)
+
+    status_badge = Container(
+        content=text_pair(
+            localized_status(status, "ar"),
+            localized_status(status, app.secondary_lang),
+            size=11,
+            secondary_size=9,
+            color=Colors.WHITE,
+            secondary_color=Colors.WHITE,
+            bold=True,
+        ),
+        bgcolor=color,
+        padding=Padding(8, 3, 8, 3),
+        border_radius=BorderRadius(10, 10, 10, 10),
+    )
+
+    notes_control = (
+        latin_text(notes, size=13, color=Colors.GREY_700)
+        if notes
+        else app.dtext("no_notes", size=12, secondary_size=10)
+    )
 
     return Card(
         content=Container(
             content=Column([
                 Row([
-                    Text(visit.get("visit_dt", ""), weight=FontWeight.BOLD, size=13, font_family="Comfortaa"),
-                    Container(
-                        content=Text(status, size=11, weight=FontWeight.W_500, color=Colors.WHITE, font_family="Comfortaa"),
-                        bgcolor=color, padding=Padding(6, 2, 6, 2), border_radius=BorderRadius(10, 10, 10, 10),
-                    ),
-                ], alignment=MainAxisAlignment.SPACE_BETWEEN),
-                Text(visit.get("notes", "No notes"), size=13, color=Colors.GREY_700, font_family="Comfortaa"),
+                    latin_text(visit.get("visit_dt", ""), size=12, color=Colors.GREY_800, bold=True),
+                    status_badge,
+                ], alignment=MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=CrossAxisAlignment.CENTER),
+                notes_control,
                 Row(photo_chips, spacing=4) if photo_chips else Container(),
                 audio_row,
-            ], spacing=4, tight=True),
+            ], spacing=6, tight=True),
             padding=Padding(12, 10, 12, 10),
         ),
         elevation=1,

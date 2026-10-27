@@ -3,15 +3,18 @@ import base64
 import tempfile
 import os
 from flet import (
-    Container, Text, Row, Column, ListView, Card, FilledButton, OutlinedButton,
-    GridView, Image, Icon, Icons, Colors, Padding, BorderRadius, FontWeight,
-    Divider, alignment, BoxFit, ClipBehavior, IconButton,
+    Container, Row, Column, ListView, Card, FilledButton, OutlinedButton,
+    TextButton, GridView, Image, Icon, Icons, Colors, Padding, BorderRadius,
+    Divider, alignment, BoxFit, ClipBehavior,
     CrossAxisAlignment, MainAxisAlignment,
 )
 from flet_audio import Audio
 from app.config import STATUS_LOOKUP
 from app.database import get_tree
-from app.views.components import build_visit_card
+from app.views.components import (
+    build_visit_card, text_pair, latin_text, arabic_text,
+    localized_kind, localized_status,
+)
 
 
 class TreeDetailView:
@@ -21,35 +24,32 @@ class TreeDetailView:
     def t(self, key: str) -> str:
         return self.app.t(key)
 
-    def _font(self) -> str:
-        return self.app._font()
-
     def setup(self):
-        self.detail_tree_code = Text("", size=16, font_family="Comfortaa")
-        self.detail_kind = Text("", size=16, font_family="Comfortaa")
-        self.detail_variety = Text("", size=16, font_family="Comfortaa")
-        self.detail_location = Text("", size=16, font_family="Comfortaa")
+        self.detail_tree_code = Column(spacing=0, tight=True)
+        self.detail_kind = Column(spacing=0, tight=True)
+        self.detail_variety = Column(spacing=0, tight=True)
+        self.detail_location = Column(spacing=0, tight=True)
         self.detail_status_badge = Container(
             bgcolor=Colors.GREEN_100,
             padding=Padding(12, 4, 12, 4),
             border_radius=BorderRadius(20, 20, 20, 20),
         )
-        self.detail_notes = Text("", size=14, font_family="Comfortaa", color=Colors.GREY_700)
+        self.detail_notes = latin_text("", size=14, color=Colors.GREY_700)
         self.detail_photos_grid = GridView(expand=False, max_extent=120, child_aspect_ratio=1, spacing=8, run_spacing=8)
         self.detail_visits_list = Column(spacing=8)
 
         self.detail_edit_btn = FilledButton(
-            content=Text("Edit"),
+            content=self.app.btn_label("edit", color=Colors.WHITE, size=13),
             icon=Icons.EDIT,
             on_click=lambda _: self._edit_current_tree(),
             style=ft.ButtonStyle(
                 bgcolor=Colors.GREEN_700,
                 color=Colors.WHITE,
-                padding=Padding(20, 12, 20, 12),
+                padding=Padding(16, 12, 16, 12),
             ),
         )
         self.detail_delete_btn = OutlinedButton(
-            content=Text("Delete"),
+            content=self.app.btn_label("delete", color=Colors.RED, size=12),
             icon=Icons.DELETE,
             icon_color=Colors.RED,
             style=ft.ButtonStyle(color=Colors.RED),
@@ -57,13 +57,13 @@ class TreeDetailView:
         )
 
         self.detail_add_visit_btn = FilledButton(
-            content=Text("New Visit"),
+            content=self.app.btn_label("new_visit", color=Colors.WHITE, size=12),
             icon=Icons.ADD,
             on_click=lambda _: self._edit_current_tree(),
             style=ft.ButtonStyle(
                 bgcolor=Colors.GREEN_500,
                 color=Colors.WHITE,
-                padding=Padding(16, 12, 16, 12),
+                padding=Padding(12, 12, 12, 12),
             ),
         )
 
@@ -71,9 +71,10 @@ class TreeDetailView:
             content=ListView([
                 Container(
                     content=Column([
-                        Row([
-                            Text(self.t("tree_details"), size=24, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700, expand=True),
-                        ]),
+                        self.app.dtext(
+                            "tree_details", size=22, secondary_size=14,
+                            color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True,
+                        ),
                         Divider(height=10),
                         Card(
                             content=Container(
@@ -83,21 +84,22 @@ class TreeDetailView:
                                     self.detail_variety,
                                     self.detail_location,
                                     Row([self.detail_status_badge], alignment=MainAxisAlignment.START),
-                                    Text("Notes:", weight=FontWeight.W_500, font_family="Comfortaa"),
+                                    self.app.dtext("notes_label", size=13, secondary_size=10, bold=True),
                                     self.detail_notes,
-                                ], spacing=8, horizontal_alignment=CrossAxisAlignment.START),
+                                ], spacing=10, horizontal_alignment=CrossAxisAlignment.START),
                                 padding=Padding(16, 16, 16, 16),
                             ),
                             elevation=2,
                         ),
                         Divider(height=10),
-                        Text("Photos", size=18, weight=FontWeight.W_500, font_family="Comfortaa"),
+                        self.app.dtext("photos_title", size=16, secondary_size=12, bold=True),
                         self.detail_photos_grid,
                         Divider(height=10),
-                        Text("Visit History", size=18, weight=FontWeight.W_500, font_family="Comfortaa"),
+                        self.app.dtext("visit_history", size=16, secondary_size=12, bold=True),
                         self.detail_visits_list,
                         Divider(height=20),
-                        Row([self.detail_edit_btn, self.detail_add_visit_btn, self.detail_delete_btn], spacing=10, alignment=MainAxisAlignment.CENTER),
+                        Row([self.detail_edit_btn, self.detail_add_visit_btn, self.detail_delete_btn],
+                            spacing=8, alignment=MainAxisAlignment.CENTER, wrap=True),
                     ], spacing=12, horizontal_alignment=CrossAxisAlignment.START),
                     padding=Padding(20, 20, 20, 20),
                 ),
@@ -112,23 +114,67 @@ class TreeDetailView:
         self.app.app_bar.leading = self.app.back_btn
         self._populate(tree)
         self.app._switch_view(self.container)
-        self.app.nav_bar.selected_index = 0
-        self.app.nav_bar.update()
+        self.app.set_nav_index(0)
         self.app.page.bottom_appbar = None
         self.app.page.update()
 
+    def _field(self, key: str, value_ar: str, value_second: str, color=None):
+        return Column([
+            self.app.dtext(key, size=12, secondary_size=9, color=Colors.GREY_600, secondary_color=Colors.GREY_600, bold=True),
+            text_pair(
+                value_ar, value_second, size=15, secondary_size=12,
+                color=color or Colors.GREY_900,
+                secondary_color=color or Colors.GREY_800,
+                bold=True,
+            ),
+        ], spacing=2, tight=True)
+
     def _populate(self, tree: dict):
-        self.detail_tree_code.value = f"Code: {tree.get('tree_code', 'N/A')}"
-        self.detail_kind.value = f"Kind: {tree.get('kind', 'N/A')}"
-        self.detail_variety.value = f"Variety: {tree.get('variety', 'N/A')}"
-        lat = tree.get('latitude', '')
-        lon = tree.get('longitude', '')
-        self.detail_location.value = f"Location: {lat}, {lon}" if lat or lon else "Location: Not set"
-        last_status = tree.get("last_status", "No visits")
+        kind = tree.get("kind", "")
+        variety = tree.get("variety", "")
+        lat = tree.get("latitude", "")
+        lon = tree.get("longitude", "")
+        location = f"{lat}, {lon}" if (lat or lon) else None
+
+        self.detail_tree_code.controls = [
+            self._field("code_label", tree.get("tree_code", "N/A"), tree.get("tree_code", "N/A")),
+        ]
+        self.detail_kind.controls = [
+            self._field("kind_label", localized_kind(kind, "ar") or "—", localized_kind(kind, self.app.secondary_lang) or "—"),
+        ]
+        self.detail_variety.controls = [
+            self._field("variety_label", variety or "—", variety or "—"),
+        ]
+        self.detail_location.controls = [
+            self._field(
+                "location_label",
+                location or self.app.ar("no_location"),
+                location or self.app.sec("no_location"),
+            ),
+        ]
+
+        last_status = tree.get("last_status", "")
         status_color = STATUS_LOOKUP.get(last_status, "#455A64")
         self.detail_status_badge.bgcolor = status_color
-        self.detail_status_badge.content = Text(last_status, size=13, weight=FontWeight.BOLD, font_family="Comfortaa", color=Colors.WHITE)
-        self.detail_notes.value = tree.get("last_notes", "No notes")
+        if last_status:
+            self.detail_status_badge.content = text_pair(
+                localized_status(last_status, "ar"),
+                localized_status(last_status, self.app.secondary_lang),
+                size=12,
+                secondary_size=10,
+                color=Colors.WHITE,
+                secondary_color=Colors.WHITE,
+                bold=True,
+            )
+        else:
+            self.detail_status_badge.bgcolor = Colors.GREY_400
+            self.detail_status_badge.content = self.app.dtext(
+                "no_visits", size=12, secondary_size=10,
+                color=Colors.WHITE, secondary_color=Colors.WHITE, bold=True,
+            )
+
+        notes = (tree.get("last_notes") or "").strip()
+        self.detail_notes.value = notes if notes else self.app.sec("no_notes")
 
         self.detail_photos_grid.controls.clear()
         visits = tree.get("visits", [])
@@ -145,37 +191,39 @@ class TreeDetailView:
                 )
             )
 
-        if any(v.get("audio") for v in visits):
-            for i, visit in enumerate(reversed(visits)):
-                audio_b64 = visit.get("audio", "")
-                if audio_b64:
-                    src = f"data:audio/ogg;base64,{audio_b64}" if not audio_b64.startswith("data:") else audio_b64
-                    idx = len(visits) - 1 - i
-                    self.detail_photos_grid.controls.append(
-                        Container(
-                            content=Row([
-                                Icon(Icons.AUDIOTRACK, size=20, color=Colors.GREEN_700),
-                                Text(f"Audio {idx+1}", size=12, color=Colors.GREEN_700, font_family="Comfortaa"),
-                            ], spacing=4),
-                            width=120, height=120,
-                            border_radius=BorderRadius(8, 8, 8, 8),
-                            bgcolor=Colors.GREEN_50,
-                            alignment=alignment.Alignment(0, 0),
-                            on_click=lambda _, s=src: self._play_audio(s),
-                        )
-                    )
+        for i, visit in enumerate(reversed(visits)):
+            audio_b64 = visit.get("audio", "")
+            if not audio_b64:
+                continue
+            src = f"data:audio/ogg;base64,{audio_b64}" if not audio_b64.startswith("data:") else audio_b64
+            idx = len(visits) - 1 - i
+            self.detail_photos_grid.controls.append(
+                Container(
+                    content=Column([
+                        Icon(Icons.AUDIOTRACK, size=20, color=Colors.GREEN_700),
+                        latin_text(f"{idx + 1}", size=12, color=Colors.GREEN_700),
+                    ], spacing=2, alignment=MainAxisAlignment.CENTER),
+                    width=120, height=120,
+                    border_radius=BorderRadius(8, 8, 8, 8),
+                    bgcolor=Colors.GREEN_50,
+                    alignment=alignment.Alignment(0, 0),
+                    on_click=lambda _, s=src: self._play_audio(s),
+                )
+            )
 
         self.detail_visits_list.controls.clear()
-        self.detail_visits_list.controls.extend(build_visit_card(v) for v in reversed(visits))
+        if visits:
+            self.detail_visits_list.controls.extend(build_visit_card(self.app, v) for v in reversed(visits))
+        else:
+            self.detail_visits_list.controls.append(
+                self.app.dtext("no_visits", size=13, secondary_size=10, color=Colors.GREY_600, secondary_color=Colors.GREY_600),
+            )
 
-        self.detail_tree_code.update()
-        self.detail_kind.update()
-        self.detail_variety.update()
-        self.detail_location.update()
-        self.detail_status_badge.update()
+        for c in (self.detail_tree_code, self.detail_kind, self.detail_variety,
+                  self.detail_location, self.detail_status_badge,
+                  self.detail_photos_grid, self.detail_visits_list):
+            c.update()
         self.detail_notes.update()
-        self.detail_photos_grid.update()
-        self.detail_visits_list.update()
 
     def _play_audio(self, src):
         tmp_path = None
@@ -202,15 +250,15 @@ class TreeDetailView:
             self.app.page.pop_dialog()
 
         dlg = ft.AlertDialog(
-            title=Text("Playing Audio", font_family="Comfortaa", size=16),
+            title=self.app.dtext("playing_audio", size=16, bold=True),
             content=Container(
                 content=Row([
                     Icon(Icons.PLAY_CIRCLE, size=40, color=Colors.GREEN_700),
-                    Text("Playing...", size=14, font_family="Comfortaa"),
+                    self.app.dtext("playing", size=13, secondary_size=10),
                 ], spacing=12, alignment=MainAxisAlignment.CENTER),
                 width=250, height=80, alignment=alignment.Alignment(0, 0),
             ),
-            actions=[TextButton("Stop", on_click=close_dlg)],
+            actions=[TextButton(content=self.app.btn_label("stop", color=Colors.GREEN_700, size=13), on_click=close_dlg)],
         )
         self.app.page.show_dialog(dlg)
         self._audio_ctrl = Audio(src=tmp_path, autoplay=True)

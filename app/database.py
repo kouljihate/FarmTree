@@ -8,37 +8,70 @@ from tinydb import TinyDB
 from tinydb.storages import JSONStorage
 from tinydb.middlewares import CachingMiddleware
 
+from app.config import LOCAL_ONLY
+
 logger = logging.getLogger("farmtree")
 
-try:
-    from app.firestore_db import (
-        is_available as fs_available,
-        insert_tree_firestore,
-        get_tree_firestore,
-        get_all_trees_firestore,
-        update_tree_firestore,
-        add_visit_firestore,
-        update_tree_status_firestore,
-        delete_tree_firestore,
-        search_trees_firestore,
-        check_tree_code_unique,
-    )
-except ImportError:
+if LOCAL_ONLY:
+    # Do not even load the cloud module while the app is local-only.
     fs_available = lambda: False
+    fs_health_check = lambda: False
+else:
+    try:
+        from app.firestore_db import (
+            is_available as fs_available,
+            health_check as fs_health_check,
+            insert_tree_firestore,
+            get_tree_firestore,
+            get_all_trees_firestore,
+            update_tree_firestore,
+            add_visit_firestore,
+            update_tree_status_firestore,
+            delete_tree_firestore,
+            search_trees_firestore,
+            check_tree_code_unique,
+        )
+    except ImportError:
+        fs_available = lambda: False
+        fs_health_check = lambda: False
 
 DB_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "trees.json")
 PHOTOS_DIR = os.path.join(os.path.dirname(__file__), "..", "data", "photos")
 
 _db: TinyDB | None = None
 _trees_cache: list[dict] | None = None
+_storage_mode: str = "local"
 
 
 def init_db() -> TinyDB:
-    global _db
+    global _db, _storage_mode
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     os.makedirs(PHOTOS_DIR, exist_ok=True)
     _db = TinyDB(DB_PATH, storage=CachingMiddleware(JSONStorage), indent=4)
+    _storage_mode = _detect_storage_mode()
+    invalidate_cache()
+    logger.info("Storage mode: %s", _storage_mode)
     return _db
+
+
+def _detect_storage_mode() -> str:
+    if LOCAL_ONLY:
+        logger.info("LOCAL_ONLY is enabled; all data stays on this device")
+        return "local"
+    if os.environ.get("FARMTREE_STORAGE", "").strip().lower() != "firestore":
+        return "local"
+    try:
+        if not fs_available():
+            logger.warning("FARMTREE_STORAGE=firestore but no Firebase config is available")
+            return "local"
+        if fs_health_check():
+            return "firestore"
+        logger.warning(
+            "FARMTREE_STORAGE=firestore but Firestore is unreachable; using local storage"
+        )
+    except Exception as ex:
+        logger.warning("Firestore health check failed (%s); using local storage", ex)
+    return "local"
 
 
 def get_db() -> TinyDB:
@@ -49,10 +82,16 @@ def get_db() -> TinyDB:
 
 
 def _use_firestore() -> bool:
+    return _storage_mode == "firestore"
+
+
+def _flush_db() -> None:
     try:
-        return fs_available()
-    except Exception:
-        return False
+        storage = get_db().storage
+        if hasattr(storage, "flush"):
+            storage.flush()
+    except Exception as ex:
+        logger.warning("Failed to flush local database: %s", ex)
 
 
 def check_tree_code_unique_local(tree_code: str, exclude_id: int = None) -> bool:
@@ -101,6 +140,7 @@ def insert_tree(
         "visits": [visit],
     }
     doc_id = table.insert(doc)
+    _flush_db()
     invalidate_cache()
     return doc_id
 
@@ -123,6 +163,7 @@ def add_visit(doc_id, status: str, notes: str, photos: list[str] | None = None, 
         visits = tree.get("visits", [])
         visits.append(visit)
         table.update({"visits": visits}, doc_ids=[doc_id])
+        _flush_db()
         invalidate_cache()
 
 
@@ -154,6 +195,7 @@ def update_tree(
         updates["longitude"] = longitude
     if updates:
         table.update(updates, doc_ids=[doc_id])
+        _flush_db()
         invalidate_cache()
 
 
@@ -174,6 +216,7 @@ def update_tree_status(doc_id, status: str) -> None:
         visits = tree.get("visits", [])
         visits.append(visit)
         table.update({"visits": visits}, doc_ids=[doc_id])
+        _flush_db()
         invalidate_cache()
 
 
@@ -190,6 +233,7 @@ def delete_tree(doc_id) -> list[str]:
             for photo in visit.get("photos", []):
                 photo_paths.append(photo)
     table.remove(doc_ids=[doc_id])
+    _flush_db()
     invalidate_cache()
     return photo_paths
 

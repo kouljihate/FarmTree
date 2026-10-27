@@ -12,8 +12,8 @@ Reference for avoiding recurring bugs. Keep this file updated.
 
 **Fix**:
 ```python
-# Snackbar
-page.show_snack(ft.SnackBar(ft.Text("msg")))
+# Snackbar (there is NO page.show_snack in 0.86.5)
+page.show_dialog(ft.SnackBar(ft.Text("msg")))
 
 # Dialog
 page.show_dialog(ft.AlertDialog(...))
@@ -24,7 +24,7 @@ page.show_dialog(bottomsheet)
 page.pop_dialog()
 ```
 
-**Never**: `page.snack_bar = x`, `page.dialog = x`, `page.overlay.append(bottomsheet)`
+**Never**: `page.snack_bar = x`, `page.dialog = x`, `page.show_snack(...)`, `page.overlay.append(bottomsheet)`
 
 ---
 
@@ -140,7 +140,7 @@ def count_trees():
 
 **Cause**: Photos saved with Windows paths (`C:\...`) don't exist on Android filesystem. List cards tried to load them as `Image` controls.
 
-**Fix**: Remove photo loading from list cards. Show tree type icon instead. Photos only in detail view and visit cards (loaded from base64).
+**Fix**: Store photos as base64 and render them with `Image(src_base64=...)`. List cards skip any legacy filesystem path (`C:\...`, `\\`); they never call `Image(src=path)`. Photos only in detail view, visit cards and list cards when a base64 payload exists.
 
 ---
 
@@ -222,18 +222,80 @@ page.update()
 
 Always update these files together when bumping version:
 - `version.py` — `"X.Y.Z"`
-- `build_apk_android15.py` — `Build Number`, `--build-number`, `Version Code` (all same integer)
+- `build_apk_android15.py` — `BUILD_NUMBER` (single constant used everywhere)
 - `README.md` — `**Version**: X.Y.Z`
 
 ---
 
 ## 15. Clipboard API
 
+**Symptom**: `page.set_clipboard(...)` → `AttributeError`; `flet_clipboard` import fails.
+
+**Cause**: `set_clipboard` does not exist in flet 0.86.5, and clipboard is a core flet service (not the `flet_clipboard` package).
+
+**Fix**: register the service once and await it:
 ```python
-# flet 0.86.5
-page.set_clipboard(text)   # SET
-val = page.clipboard        # GET (read-only property)
+# main.py setup_ui()
+self.clipboard = ft.Clipboard()
+self.page.services.append(self.clipboard)
+
+# async event handler
+await self.app.clipboard.set(text)
 ```
+
+**Never**: `page.set_clipboard(text)`, `page.clipboard = text`, `asyncio.run(...)` inside an event handler.
+
+---
+
+## 16. Storage mode (local only, for now)
+
+`LOCAL_ONLY = True` in `app/config.py` hard-disables cloud storage: `init_db()` always selects
+TinyDB and the Firestore module is never called. Everything stays on the device:
+- `data/trees.json` — trees and visits (photos are base64 inside the record)
+- `data/logs/app.log` — rotating local log (5 MB x 3 backups)
+- `data/photos/` — legacy photo files only
+
+Do not enable cloud without a migration plan. Setting `LOCAL_ONLY = False` restores the opt-in
+path (`FARMTREE_STORAGE=firestore` plus credentials), but existing local records are not uploaded
+automatically. Never choose the store per callback — reads and writes must see the same mode.
+
+---
+
+## 17. Secrets
+
+- Never commit `keystore.properties`, `firebase_config.json`, `githubkeys.txt` or `procedure*.txt`.
+- The APK build reads the keystore password from `keystore.properties` (gitignored) or
+  `FARMTREE_STOREPASSWORD` / `FARMTREE_KEYPASSWORD`.
+- Firebase credentials go in env vars or the gitignored `data/firebase_config.json`. The tracked
+  `assets/firebase_config.json` must stay empty.
+
+---
+
+## 18. Firestore PATCH replaces the whole document
+
+A REST `PATCH` without `updateMask` replaces the document. `update_tree_firestore` must send
+`updateMask.fieldPaths=<field>` for every changed field; otherwise fields omitted from the body
+(notably `visits`) are deleted. A PATCH that intentionally sends the full document
+(`add_visit_firestore`) must include every field.
+
+---
+
+## 19. APK build: `jni` / `jni_flutter` constant evaluation error
+
+**Symptom**: `:app:compileFlutterBuildRelease` fails with
+`Constant evaluation error ... The generated bindings expect package:jni ^1.1.0, but 1.0.x was imported`.
+
+**Cause**: the flet 0.86.5 app-shell template pins `jni: 1.0.0` in its pubspec
+`dependency_overrides`, but current Android plugins (`shared_preferences_android` 2.5.x,
+`jni_flutter` 1.0.4+) require `jni ^1.1.0`.
+
+**Fix**: `pyproject.toml` overrides it, and flet applies these after the template copy:
+```toml
+[tool.flet.flutter.pubspec.dependency_overrides]
+jni = "^1.1.0"
+```
+Do not add `[project] dependencies` or `[tool.poetry.dependencies]` to that file: when present,
+flet stops installing `requirements.txt` and uses them instead.
 
 ---
 

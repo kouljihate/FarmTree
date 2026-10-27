@@ -22,9 +22,9 @@ This is a **complete working application** with the following structure:
 - `edit_view.py` (~235 lines) - Edit tree and add visits with camera support
 - `detail_view.py` (~158 lines) - Tree detail display
 - `list_view.py` (~215 lines) - Tree list with pagination and search
-- `settings_view.py` (~163 lines) - Language switch, help, about, logs
-- `stats_view.py` (~246 lines) - Statistics: heatmap + bar chart
-- `components.py` (~256 lines) - Shared UI, TRANSLATIONS (en/ar), build_visit_card()
+- `settings_view.py` (~265 lines) - Secondary-language picker (EN/FR), help, about, logs
+- `stats_view.py` (~280 lines) - Statistics: heatmap + bar chart
+- `components.py` (~530 lines) - Shared UI, TRANSLATIONS (ar/en/fr), bilingual text helpers, build_visit_card()
 
 #### `app/config.py` (109 lines)
 - `TREE_KINDS`: Cherry, Prunes, Nectarine, Peach, Citrus, Figue
@@ -32,8 +32,8 @@ This is a **complete working application** with the following structure:
 - `TREE_STATUSES`: Color-coded status list with hex colors
 - `STATUS_LOOKUP`: Dictionary mapping status labels to colors
 
-#### `app/database.py` (~316 lines)
-- Dual storage: Firestore (primary) + TinyDB (fallback)
+#### `app/database.py` (~340 lines)
+- Local-first storage: TinyDB (default) with opt-in Firestore
 - Functions for inserting, updating, searching, and paginating trees
 - Uniqueness validation for tree codes
 - Caching layer for performance
@@ -50,8 +50,12 @@ This is a **complete working application** with the following structure:
 
 ### Supporting Files
 
-- `assets/fonts/Comfortaa-Regular.ttf` - Typography font
-- `assets/fonts/AlMaghrebi-Modern-Wahib.ttf` - Arabic font
+- `assets/fonts/Comfortaa-Regular.ttf` - Latin font (regular)
+- `assets/fonts/Comfortaa-Bold.ttf` - Latin font (bold)
+- `assets/fonts/Comfortaa-Light.ttf` - Latin font (light)
+- `assets/fonts/VIP-Rawy-Regular.ttf` - Arabic font (VIP-Rawy)
+- `assets/fonts/VIP-Rawy-Bold.ttf` - Arabic font, bold weight
+- `app/settings.py` - Local preferences (`data/settings.json`), currently the secondary language
 - `assets/firebase_config.json` - Firebase configuration
 - `assets/icon.png` - App launcher icon (1024x1024, generated)
 - `generate_icon.py` - Generates `assets/icon.png` (requires Pillow)
@@ -61,12 +65,15 @@ This is a **complete working application** with the following structure:
 
 ### Tests/
 
-- `generate_trees.py` - Generates 25,000 sample trees
-- `clean_db.py` - Clears all data from database and photos
+- `generate_trees.py` - Generates sample trees in the local database (no network)
+- `clean_db.py` - Clears all local tree records and photo files
 
 ### Build Tools
 
 - `build_apk_android15.py` - Android APK build script (JDK 17, UTF-8)
+- `run_build.bat` - Launches the APK build in the background
+- `pyproject.toml` - flet build settings; overrides the app-shell `jni` pin the current
+  Android plugins no longer compile against (see `AGENTS.md` section 19)
 - `requirements.txt` - Dependencies
 
 ### Key Features
@@ -79,14 +86,14 @@ This is a **complete working application** with the following structure:
 - Efficient pagination
 - Status picker with color badges
 - Statistics: heatmap + bar chart (flet-charts)
-- Firebase Firestore integration with offline fallback
+- Local-first storage that works offline; optional Firestore backend
 - Error popup with unique Error ID for debugging
 - Splash screen with animated loading
 - Material Design 3 components
 - Cross-platform support (Android, iOS, Web, Desktop)
 - Performance optimized with caching
-- Comprehensive logging
-- Arabic/English language support
+- Bilingual UI everywhere: Arabic on top (VIP-Rawy) and English or French below (Comfortaa), in labels, buttons, dialogs and the bottom navigation bar
+- Secondary language saved locally and restored on restart
 
 ### Firestore Data Layout
 
@@ -111,6 +118,19 @@ Trees/{tree_id}:
   ]
 ```
 
+### Storage & Credentials
+
+- **Local only for now**: TinyDB at `data/trees.json`, logs at `data/logs/app.log`, and photos
+  inside the tree records as base64. No network or account is required.
+- Cloud storage is hard-disabled by `LOCAL_ONLY = True` in `app/config.py`. The Firestore module
+  remains for later but is never called while this flag is set.
+- The tracked `assets/firebase_config.json` is intentionally empty. Never commit Firebase
+  credentials or `keystore.properties`; the APK build reads the keystore password from
+  `keystore.properties` (gitignored) or `FARMTREE_STOREPASSWORD` / `FARMTREE_KEYPASSWORD`.
+- In local-only mode the logs dialog hides "Share to WhatsApp"; Copy, Export and all
+  storage stay on-device.
+- The secondary language is stored locally in `data/settings.json`.
+
 ### Architecture
 
 - **Mobile-first**: Responsive layout (window sizing only on desktop)
@@ -118,7 +138,10 @@ Trees/{tree_id}:
 - **Camera as overlay**: Camera widget mounted in `page.overlay` (not services)
 - **View stacking**: Uses `Container.visible` for routing
 - **BottomSheet cleanup**: Old sheets removed before each new one
-- **Dual storage**: Firestore primary with TinyDB offline fallback
+- **Local-first storage**: TinyDB is the source of truth; Firestore is opt-in
+- **Bilingual text**: `text_pair()` stacks Arabic (VIP-Rawy) above the second language
+  (Comfortaa); the custom bottom bar uses the same helper because Material's
+  `NavigationBarDestination.label` only accepts a single string
 - **Responsive design** with Material Design 3
 
 ### Technologies
@@ -128,7 +151,7 @@ Trees/{tree_id}:
 - **flet-charts** - Charts (BarChart, PieChart, LineChart)
 - **flet-geolocator** - Device GPS location
 - **TinyDB** - Document-based JSON storage (fallback)
-- **Firebase Firestore** - Cloud database (primary)
+- **Firebase Firestore** - Optional cloud backend
 - **Python 3.12+**
 - **Cross-platform** support (Android, iOS, Web, Desktop)
 
@@ -162,4 +185,4 @@ python generate_icon.py
 ---
 
 **Status**: COMPLETE WORKING APPLICATION
-**Version**: 1.22.25
+**Version**: 1.22.27

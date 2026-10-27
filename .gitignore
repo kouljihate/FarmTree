@@ -6,11 +6,17 @@ venv312/
 *.db
 data/photos/
 data/trees.json
+data/settings.json
 build/
 *.log
 .vscode/
 .idea/
 keystore.jks
+keystore.properties
+firebase_config.json
+data/firebase_config.json
+githubkeys.txt
+procedure*.txt
 PROMPT.md
 fix_indent.py
 fix_preview.py

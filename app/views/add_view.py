@@ -14,9 +14,10 @@ from flet import (
 )
 from app.config import TREE_KINDS, TREE_VARIETIES, STATUS_LOOKUP
 from app.database import insert_tree, copy_photo_to_storage, photo_to_base64, PHOTOS_DIR
-
-STATUS_DROPDOWN_ITEMS = [DropdownOption(text=label, key=label) for label in STATUS_LOOKUP]
-KIND_DROPDOWN_ITEMS = [DropdownOption(text=k, key=k) for k in TREE_KINDS]
+from app.views.components import (
+    text_pair, latin_text, localized_kind, localized_status,
+    LATIN_FONT, LATIN_BOLD_FONT,
+)
 
 
 class TreeAddView:
@@ -27,51 +28,70 @@ class TreeAddView:
         return self.app.t(key)
 
     def _font(self) -> str:
-        return self.app._font()
+        return LATIN_FONT
+
+    def _number_label(self, key: str):
+        label = self.app.dtext(key, size=10, secondary_size=8, align=ft.TextAlign.CENTER)
+        label.horizontal_alignment = CrossAxisAlignment.CENTER
+        return label
+
+    def _on_number_change(self, e):
+        ctrl = e.control
+        raw = ctrl.value or ""
+        digits = "".join(ch for ch in raw if ch in "0123456789")
+        if digits != raw:
+            ctrl.value = digits
+            ctrl.update()
+        self.update_tree_code()
 
     def setup(self):
-        self.add_sector = TextField(
-            label=self.t("sector"),
-            label_style=TextStyle(font_family=self._font(), size=10),
+        status_items = [
+            DropdownOption(
+                key=label,
+                content=text_pair(
+                    localized_status(label, "ar"),
+                    localized_status(label, self.app.secondary_lang),
+                    size=11,
+                    secondary_size=9,
+                ),
+            )
+            for label in STATUS_LOOKUP
+        ]
+        kind_items = [
+            DropdownOption(
+                key=kind,
+                content=text_pair(
+                    localized_kind(kind, "ar"),
+                    localized_kind(kind, self.app.secondary_lang),
+                    size=11,
+                    secondary_size=9,
+                ),
+            )
+            for kind in TREE_KINDS
+        ]
+
+        number_field = dict(
             border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
+            text_style=TextStyle(font_family=LATIN_FONT),
             keyboard_type=KeyboardType.NUMBER,
-            on_change=lambda e: self.update_tree_code(),
+            input_filter=ft.InputFilter(allow=True, regex_string=r"[0-9]*"),
+            text_align=ft.TextAlign.CENTER,
+            on_change=self._on_number_change,
         )
-        self.add_zone = TextField(
-            label=self.t("zone"),
-            label_style=TextStyle(font_family=self._font(), size=10),
-            border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
-            keyboard_type=KeyboardType.NUMBER,
-            on_change=lambda e: self.update_tree_code(),
-        )
-        self.add_row = TextField(
-            label=self.t("row"),
-            label_style=TextStyle(font_family=self._font(), size=10),
-            border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
-            keyboard_type=KeyboardType.NUMBER,
-            on_change=lambda e: self.update_tree_code(),
-        )
-        self.add_tree_number = TextField(
-            label=self.t("tree"),
-            label_style=TextStyle(font_family=self._font(), size=10),
-            border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
-            keyboard_type=KeyboardType.NUMBER,
-            on_change=lambda e: self.update_tree_code(),
-        )
+        self.add_sector = TextField(label=self._number_label("sector"), **number_field)
+        self.add_zone = TextField(label=self._number_label("zone"), **number_field)
+        self.add_row = TextField(label=self._number_label("row"), **number_field)
+        self.add_tree_number = TextField(label=self._number_label("tree"), **number_field)
         self.add_tree_code = TextField(
-            label=self.t("tree_code"),
-            hint_text=self.t("tree_code_hint"),
+            label=self.app.dtext("tree_code", size=10, secondary_size=8),
+            hint_text=self.app.dstring("tree_code_hint"),
             border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
+            text_style=TextStyle(font_family=LATIN_FONT),
             read_only=True,
         )
-        self.location_tree_code = Text("", size=14, font_family=self._font(), color=Colors.GREEN_700)
+        self.location_tree_code = latin_text("", size=13, color=Colors.GREEN_700, bold=True)
         self.location_coords_badge = Container(
-            content=Text("", size=10, font_family=self._font(), color=Colors.GREY_800),
+            content=latin_text("", size=10, color=Colors.GREY_800),
             padding=Padding(8, 4, 8, 4),
             border=Border.all(1, Colors.GREY_300),
             border_radius=BorderRadius(12, 12, 12, 12),
@@ -81,14 +101,14 @@ class TreeAddView:
             icon=Icons.MY_LOCATION,
             icon_size=18,
             icon_color=Colors.GREEN_700,
-            tooltip=self.t("get_gps"),
+            tooltip=self.app.dstring("get_gps"),
             on_click=lambda e: self.get_gps(),
         )
         self.location_card = Card(
             content=Container(
                 content=Column([
                     Row([
-                        Text(self.t("location"), size=16, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700),
+                        self.app.dtext("location", size=14, secondary_size=11, color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True),
                         self.location_coords_badge,
                         self.location_gps_btn,
                         self.location_tree_code,
@@ -107,34 +127,34 @@ class TreeAddView:
         )
 
         self.add_kind = Dropdown(
-            label=self.t("kind_required"),
-            options=KIND_DROPDOWN_ITEMS,
+            label=self.app.dtext("kind_required", size=10, secondary_size=8),
+            options=kind_items,
             border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
+            text_style=TextStyle(font_family=LATIN_FONT),
             on_select=self.on_kind_change,
         )
         self.add_variety = Dropdown(
-            label=self.t("variety"),
-            hint_text=self.t("variety_hint"),
+            label=self.app.dtext("variety", size=10, secondary_size=8),
+            hint_text=self.app.dstring("variety_hint"),
             options=[],
             border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
+            text_style=TextStyle(font_family=LATIN_FONT),
             expand=True,
         )
         self.add_status = Dropdown(
-            label=self.t("status_required"),
-            options=STATUS_DROPDOWN_ITEMS,
+            label=self.app.dtext("status_required", size=10, secondary_size=8),
+            options=status_items,
             border=InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
+            text_style=TextStyle(font_family=LATIN_FONT),
             expand=True,
         )
         self.add_notes = TextField(
-            label=self.t("notes"),
+            label=self.app.dtext("notes", size=10, secondary_size=8),
             border=InputBorder.OUTLINE,
             multiline=True,
             min_lines=2,
             max_lines=4,
-            text_style=TextStyle(font_family=self._font()),
+            text_style=TextStyle(font_family=LATIN_FONT),
             expand=True,
         )
 
@@ -149,7 +169,7 @@ class TreeAddView:
         self.add_photo_placeholder = Container(
             content=Column([
                 Icon(Icons.CAMERA_ALT, size=64, color=Colors.GREY_400),
-                Text(self.t("no_photo"), size=14, color=Colors.GREY_500, font_family=self._font()),
+                self.app.dtext("no_photo", size=12, secondary_size=10, color=Colors.GREY_500, secondary_color=Colors.GREY_500, align=ft.TextAlign.CENTER),
             ], horizontal_alignment=CrossAxisAlignment.CENTER, spacing=10),
             width=320,
             height=240,
@@ -158,7 +178,7 @@ class TreeAddView:
             alignment=alignment.Alignment(0, 0),
         )
         self.add_take_photo_btn = FilledButton(
-            content=Text(self.t("take_photo")),
+            content=self.app.btn_label("take_photo", color=Colors.WHITE, size=13),
             icon=Icons.CAMERA_ALT,
             on_click=lambda e: self.app.page.run_task(self._take_photo),
             style=ft.ButtonStyle(color=Colors.WHITE, bgcolor=Colors.GREEN_700, padding=Padding(16, 12, 16, 12)),
@@ -167,9 +187,7 @@ class TreeAddView:
         self.photos_card = Card(
             content=Container(
                 content=Column([
-                    Row([
-                        Text(self.t("photo"), size=16, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700),
-                    ], alignment=MainAxisAlignment.START),
+                    self.app.dtext("photo", size=14, secondary_size=11, color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True),
                     Divider(height=12),
                     self.add_photo_placeholder,
                     self.add_photo_img,
@@ -184,9 +202,7 @@ class TreeAddView:
         self.tree_details_card = Card(
             content=Container(
                 content=Column([
-                    Row([
-                        Text(self.t("tree_details"), size=16, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700),
-                    ], alignment=MainAxisAlignment.START),
+                    self.app.dtext("tree_details", size=14, secondary_size=11, color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True),
                     Divider(height=12),
                     Row([
                         Container(content=self.add_kind, expand=True),
@@ -202,7 +218,7 @@ class TreeAddView:
         )
 
         self.add_save_btn = FilledButton(
-            content=Text(self.t("save_tree")),
+            content=self.app.btn_label("save_tree", color=Colors.WHITE, size=13),
             icon=Icons.SAVE,
             on_click=self.save_new_tree,
             style=ft.ButtonStyle(
@@ -212,7 +228,7 @@ class TreeAddView:
             ),
         )
         self.add_save_next_btn = FilledButton(
-            content=Text(self.t("save_next")),
+            content=self.app.btn_label("save_next", color=Colors.WHITE, size=13),
             icon=Icons.SKIP_NEXT,
             on_click=self.save_new_tree_next,
             style=ft.ButtonStyle(
@@ -226,7 +242,7 @@ class TreeAddView:
             content=ListView([
                 Container(
                     content=Column([
-                        Row([Text(self.t("add_new_tree"), size=24, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700)], spacing=8, vertical_alignment=CrossAxisAlignment.CENTER),
+                        self.app.dtext("add_new_tree", size=20, secondary_size=13, color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True),
                         Divider(height=12),
                         self.photos_card,
                         Divider(height=8),
@@ -247,8 +263,7 @@ class TreeAddView:
         self.app.app_bar.leading = self.app.back_btn
         self.reset_form()
         self.app._switch_view(self.container)
-        self.app.nav_bar.selected_index = 1
-        self.app.nav_bar.update()
+        self.app.set_nav_index(1)
         self.app.page.bottom_appbar = None
         self.app.page.update()
 
@@ -299,7 +314,7 @@ class TreeAddView:
             self._save_tree_impl(e, next_mode=next_mode)
         except Exception as ex:
             self.app.logger.error("Save tree failed: %s", ex, exc_info=True)
-            self.app.show_snack(self.t("error_saving"), Colors.RED, duration=3000)
+            self.app.show_key_snack("error_saving", Colors.RED)
 
     def _save_tree_impl(self, e, next_mode: bool = False):
         tree_code = (self.add_tree_code.value or "").strip()
@@ -311,13 +326,13 @@ class TreeAddView:
         notes = (self.add_notes.value or "").strip()
 
         if not tree_code:
-            self.app.show_snack(self.t("tree_code_required"), Colors.RED)
+            self.app.show_key_snack("tree_code_required", Colors.RED)
             return
         if not kind:
-            self.app.show_snack(self.t("kind_required_msg"), Colors.RED)
+            self.app.show_key_snack("kind_required_msg", Colors.RED)
             return
         if not status:
-            self.app.show_snack(self.t("status_required_msg"), Colors.RED)
+            self.app.show_key_snack("status_required_msg", Colors.RED)
             return
 
         sector = self.add_sector.value.strip() if self.add_sector.value else ""
@@ -326,16 +341,16 @@ class TreeAddView:
         tree_number = self.add_tree_number.value.strip() if self.add_tree_number.value else ""
 
         if not sector or not sector.isdigit() or int(sector) <= 0:
-            self.app.show_snack(self.t("sector_positive"), Colors.RED)
+            self.app.show_key_snack("sector_positive", Colors.RED)
             return
         if not zone or not zone.isdigit() or int(zone) <= 0:
-            self.app.show_snack(self.t("zone_positive"), Colors.RED)
+            self.app.show_key_snack("zone_positive", Colors.RED)
             return
         if not row or not row.isdigit() or int(row) <= 0:
-            self.app.show_snack(self.t("row_positive"), Colors.RED)
+            self.app.show_key_snack("row_positive", Colors.RED)
             return
         if not tree_number or not tree_number.isdigit() or int(tree_number) <= 0:
-            self.app.show_snack(self.t("tree_positive"), Colors.RED)
+            self.app.show_key_snack("tree_positive", Colors.RED)
             return
 
         photo_b64 = None
@@ -344,14 +359,14 @@ class TreeAddView:
                 photo_b64 = photo_to_base64(self.app.captured_photo_path)
             except Exception as ex:
                 self.app.logger.error("Failed to encode photo: %s", ex, exc_info=True)
-                self.app.show_snack(self.t("error_saving_photo"), Colors.RED)
+                self.app.show_key_snack("error_saving_photo", Colors.RED)
 
         try:
             insert_tree(tree_code, kind, variety, latitude, longitude, status, notes, [photo_b64] if photo_b64 else None)
-            self.app.show_snack(self.t("tree_added_next") if next_mode else self.t("tree_added"), Colors.GREEN)
+            self.app.show_key_snack("tree_added_next" if next_mode else "tree_added", Colors.GREEN)
         except Exception as ex:
             self.app.logger.error("Failed to save tree: %s", ex, exc_info=True)
-            self.app.show_snack(self.t("error_saving"), Colors.RED)
+            self.app.show_key_snack("error_saving", Colors.RED)
             return
 
         if next_mode:
@@ -394,14 +409,14 @@ class TreeAddView:
 
     async def _take_photo(self):
         if not self.app.camera_available:
-            self.app.show_snack(self.t("camera_not_available"), Colors.RED)
+            self.app.show_key_snack("camera_not_available", Colors.RED)
             return
         try:
-            self.app.show_snack(self.t("taking_photo"), Colors.BLUE)
+            self.app.show_key_snack("taking_photo", Colors.BLUE)
             from flet_camera import ResolutionPreset
             cameras = await self.app.camera.get_available_cameras()
             if not cameras:
-                self.app.show_snack("No camera found", Colors.RED)
+                self.app.show_key_snack("no_camera_found", Colors.RED)
                 return
             await self.app.camera.initialize(
                 description=cameras[0],
@@ -418,14 +433,18 @@ class TreeAddView:
             self.add_photo_placeholder.visible = False
             self.add_photo_img.update()
             self.add_photo_placeholder.update()
-            self.app.show_snack(self.t("photo_captured"), Colors.GREEN)
+            self.app.show_key_snack("photo_captured", Colors.GREEN)
         except Exception as ex:
             self.app.logger.error("Camera capture failed: %s", ex, exc_info=True)
-            self.app.show_snack(f"Camera error: {ex}", Colors.RED)
+            self.app.show_snack(
+                self.app.ar("camera_error") + str(ex),
+                self.app.sec("camera_error") + str(ex),
+                Colors.RED,
+            )
 
     def get_gps(self):
         if not self.app.geolocator_available:
-            self.app.show_snack(self.t("gps_unavailable"), Colors.RED)
+            self.app.show_key_snack("gps_unavailable", Colors.RED)
             return
 
         async def _get_position():
@@ -433,7 +452,7 @@ class TreeAddView:
                 from flet_geolocator import GeolocatorConfiguration, GeolocatorPositionAccuracy, GeolocatorPermissionStatus
                 perm = await self.app.geolocator.request_permission()
                 if perm in (GeolocatorPermissionStatus.DENIED, GeolocatorPermissionStatus.DENIED_FOREVER):
-                    self.app.show_snack(self.t("gps_unavailable"), Colors.RED)
+                    self.app.show_key_snack("gps_unavailable", Colors.RED)
                     return
                 pos = await self.app.geolocator.get_current_position(
                     GeolocatorConfiguration(accuracy=GeolocatorPositionAccuracy.HIGH)
@@ -441,16 +460,15 @@ class TreeAddView:
                 self.app.captured_gps_lat = str(pos.latitude)
                 self.app.captured_gps_lon = str(pos.longitude)
                 if hasattr(self, 'location_coords_badge'):
-                    self.location_coords_badge.content = Text(
-                        f"{pos.latitude:.6f}, {pos.longitude:.6f}",
-                        size=10, font_family="Comfortaa", color=Colors.GREY_800,
+                    self.location_coords_badge.content = latin_text(
+                        f"{pos.latitude:.6f}, {pos.longitude:.6f}", size=10, color=Colors.GREY_800
                     )
                     self.location_coords_badge.visible = True
                     self.location_coords_badge.update()
-                self.app.show_snack(self.t("gps_captured"), Colors.GREEN)
+                self.app.show_key_snack("gps_captured", Colors.GREEN)
             except Exception as ex:
                 self.app.logger.warning("Geolocator failed: %s", ex)
-                self.app.show_snack(self.t("gps_unavailable"), Colors.RED)
+                self.app.show_key_snack("gps_unavailable", Colors.RED)
 
         self.app._gps_task = asyncio.create_task(_get_position())
-        self.app.show_snack(self.t("gps_getting"), Colors.BLUE)
+        self.app.show_key_snack("gps_getting", Colors.BLUE)

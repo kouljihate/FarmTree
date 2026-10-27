@@ -1,6 +1,6 @@
 # Farm Tree Manager - AI Prompt
 
-You are working on **Farm Tree Manager** v1.11.0, a cross-platform Flet app for managing farm trees. Below are the conventions and patterns to follow.
+You are working on **Farm Tree Manager** v1.22.27, a cross-platform Flet app for managing farm trees. Below are the conventions and patterns to follow.
 
 ## Project Overview
 
@@ -14,8 +14,9 @@ app/
   config.py          # TREE_KINDS, TREE_VARIETIES, TREE_STATUSES (color-coded)
   database.py        # TinyDB CRUD operations (insert, update, search, pagination, GPS)
   logger.py          # Rotating file logger
-assets/fonts/        # Comfortaa-Regular.ttf font
-data/                # trees.json (TinyDB) + photos/ (gitignored)
+settings.py          # local preferences (secondary language)
+assets/fonts/        # VIP-Rawy (Arabic) + Comfortaa (Latin) fonts
+data/                # trees.json (TinyDB), settings.json, logs/, photos/ (gitignored)
 ```
 
 ## Code Conventions
@@ -23,10 +24,15 @@ data/                # trees.json (TinyDB) + photos/ (gitignored)
 - **Single-file UI**: All UI lives in `main.py`. Break into app/ modules only for non-UI logic.
 - **Imports**: Import individual controls from `flet` directly (e.g. `from flet import Page, Text, ...`). Keep the `Colors` and `Icons` enums imported.
 - **State**: `TreesApp` class holds all state. Views (list, add, edit, detail, settings) are nested in a `Stack` and toggled via `visible`.
-- **Database**: All queries go through `app.database` TinyDB functions. Never inline DB access in UI code.
+- **Database**: All queries go through `app.database`. TinyDB is the only store while `LOCAL_ONLY = True` (the current setting). Never inline DB access in UI code.
 - **Colors**: Use color constants from `Colors`. Status colors are the exception (defined in `config.py` `STATUS_LOOKUP`).
 - **Routing**: View stack via `Container.visible` toggling — no router.
 - **Responsive**: Fixed window size 420x780 (mobile-first).
+- **Language**: UI is always bilingual — Arabic on top in `VIP-Rawy`, English or French
+  below in `Comfortaa`. Use `text_pair()` (or `app.dtext()` / `app.btn_label()`); never add
+  a single-language `Text` for UI copy. The secondary language is chosen in Settings and
+  saved to `data/settings.json`. The custom bottom bar is built in `main.py` because
+  `NavigationBarDestination.label` accepts only a string.
 
 ## Key Dependencies
 
@@ -67,10 +73,8 @@ When adding UI status indicators, use the color from `STATUS_LOOKUP[label]`.
 
 ## Testing
 
-Tests are in the `Tests/` directory. Run with:
-```bash
-python -m pytest Tests/
-```
+There is no pytest suite. `Tests/clean_db.py` wipes local trees and photos;
+`Tests/generate_trees.py --count N --yes` inserts local sample trees into the same TinyDB store.
 
 ## Style Guidelines
 

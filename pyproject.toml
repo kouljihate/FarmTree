@@ -1,0 +1,9 @@
+# Build-time Flutter pubspec overrides for `flet build apk`.
+#
+# The flet 0.86.5 app-shell template pins `jni: 1.0.0`, but current Android
+# plugins (shared_preferences_android 2.5.x, jni_flutter 1.0.4+) require
+# `jni ^1.1.0`, which aborts `:app:compileFlutterBuildRelease` with a
+# "generated bindings expect package:jni ^1.1.0, but 1.0.x was imported"
+# constant-evaluation error. Overriding here wins over the template pin.
+[tool.flet.flutter.pubspec.dependency_overrides]
+jni = "^1.1.0"

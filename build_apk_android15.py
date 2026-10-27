@@ -16,18 +16,6 @@ if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-import subprocess
-import sys
-import os
-import shutil
-import time
-from pathlib import Path
-
-# Force UTF-8 output on Windows
-if sys.platform == "win32":
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-
 # Kill any stale Java/Gradle processes from previous builds
 print("\nCleaning stale processes from previous builds...")
 try:
@@ -41,7 +29,7 @@ try:
 except Exception:
     print("  No dart.exe processes to kill")
 
-PROJECT_ROOT = Path(".").resolve()
+PROJECT_ROOT = Path(__file__).resolve().parent
 
 # Keystore path
 KEYSTORE_PATH = PROJECT_ROOT / "keystore.jks"
@@ -51,6 +39,46 @@ _version_file = PROJECT_ROOT / "version.py"
 _ns = {}
 exec(_version_file.read_text(), _ns)
 APP_VERSION = _ns["version"]
+BUILD_NUMBER = 59
+
+
+def _keystore_setting(name: str, default: str = "") -> str:
+    value = os.environ.get("FARMTREE_" + name.upper(), "").strip()
+    if value:
+        return value
+    props_path = PROJECT_ROOT / "keystore.properties"
+    if props_path.exists():
+        for line in props_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, val = line.partition("=")
+            if key.strip() == name:
+                return val.strip()
+    return default
+
+
+KEYSTORE_PASSWORD = _keystore_setting("storePassword")
+KEYSTORE_KEY_PASSWORD = _keystore_setting("keyPassword") or KEYSTORE_PASSWORD
+KEYSTORE_ALIAS = _keystore_setting("keyAlias", "farmtree")
+
+if not KEYSTORE_PASSWORD:
+    print("ERROR: keystore password is not configured.")
+    print("Create keystore.properties next to this script (gitignored) with:")
+    print("  storePassword=...")
+    print("  keyPassword=...")
+    print("  keyAlias=farmtree")
+    print("or set FARMTREE_STOREPASSWORD / FARMTREE_KEYPASSWORD.")
+    sys.exit(1)
+
+FLET_BIN = shutil.which("flet")
+if not FLET_BIN:
+    _candidate = Path(sys.executable).with_name("flet.exe" if sys.platform == "win32" else "flet")
+    if _candidate.exists():
+        FLET_BIN = str(_candidate)
+if not FLET_BIN:
+    print("ERROR: flet CLI not found. Activate the project virtualenv first.")
+    sys.exit(1)
 
 # Correct JAVA_HOME for Gradle (JDK 17 required by AGP 8.x)
 _JAVA_HOME = r"C:\Users\koul\java\17.0.13+11"
@@ -62,7 +90,7 @@ print("=" * 70)
 print("APK BUILD FOR ANDROID 15 (API 35) - FARM TREE MANAGER")
 print("=" * 70)
 print(f"Project: Farm Tree Manager v{APP_VERSION}")
-print(f"Build Number: 57")
+print(f"Build Number: {BUILD_NUMBER}")
 print(f"Target Android: API 35 (Android 15)")
 print(f"Architecture: arm64-v8a")
 print(f"JAVA_HOME: {_JAVA_HOME}")
@@ -82,7 +110,7 @@ except Exception as e:
 
 # Build command using the correct flet CLI invocation
 build_cmd = [
-    "flet",
+    FLET_BIN,
     "build", "apk", ".",
     "--module-name", "main",
     "--org", "kouljihate",
@@ -91,10 +119,10 @@ build_cmd = [
     "--product", "Farm Tree Manager",
     "--description", "Farm Tree Manager",
     "--android-signing-key-store", str(KEYSTORE_PATH),
-    "--android-signing-key-store-password", "FarmTree2026!",
-    "--android-signing-key-password", "FarmTree2026!",
-    "--android-signing-key-alias", "farmtree",
-    "--build-number", "57",
+    "--android-signing-key-store-password", KEYSTORE_PASSWORD,
+    "--android-signing-key-password", KEYSTORE_KEY_PASSWORD,
+    "--android-signing-key-alias", KEYSTORE_ALIAS,
+    "--build-number", str(BUILD_NUMBER),
     "--build-version", APP_VERSION,
     "--arch", "arm64-v8a",
     "--split-per-abi",
@@ -152,7 +180,7 @@ def _finalize_apk(project_root, app_version):
     print(f"Target Android Version: API 35 (Android 15)")
     print(f"Architecture: ARM64-v8a (64-bit)")
     print(f"Application ID: kouljihate.farmtree")
-    print(f"Version Code: 57")
+    print(f"Version Code: {BUILD_NUMBER}")
     print(f"Version Name: {app_version}")
     print(f"Signing: farmtree keystore")
     print(f"Min SDK: 24")

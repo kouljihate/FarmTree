@@ -1,13 +1,12 @@
 import re
 import flet as ft
 from flet import (
-    Container, Text, Row, Column, ListView, Card,
-    Colors, Padding, BorderRadius, FontWeight, Divider, alignment,
-    CrossAxisAlignment, MainAxisAlignment,
+    Container, Row, Column, ListView, Colors, Padding, BorderRadius, Divider,
+    alignment, CrossAxisAlignment,
 )
 from flet_charts import BarChart, BarChartGroup, BarChartRod, BarChartTooltip, ChartAxis, ChartAxisLabel
-from app.config import STATUS_LOOKUP
 from app.database import get_all_trees, search_trees
+from app.views.components import arabic_text, latin_text, text_pair
 
 
 class StatsView:
@@ -17,16 +16,22 @@ class StatsView:
     def t(self, key: str) -> str:
         return self.app.t(key)
 
-    def _font(self) -> str:
-        return self.app._font()
+    def _stat_block(self, key: str, color: str) -> Column:
+        return Column([
+            arabic_text(f"{self.app.ar(key)}0", size=16, color=color, bold=True),
+            latin_text(f"{self.app.sec(key)}0", size=12, color=color, bold=True),
+        ], spacing=0, tight=True)
 
     def setup(self):
-        self.stats_total_label = Text(self.t("total_trees") + "0", size=18, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700)
-        self.stats_searched_label = Text(self.t("searched_trees") + "0", size=18, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.BLUE_700)
+        self.stats_total_block = self._stat_block("total_trees", Colors.GREEN_700)
+        self.stats_searched_block = self._stat_block("searched_trees", Colors.BLUE_700)
         self.stats_heatmap_grid = Column(spacing=2)
         self.stats_heatmap_legend = Row(spacing=0)
         self.stats_heatmap_empty = Container(
-            content=Text(self.t("no_tree_available"), size=16, color=Colors.GREY_500, font_family=self._font()),
+            content=self.app.dtext(
+                "no_tree_available", size=14, secondary_size=11,
+                color=Colors.GREY_500, secondary_color=Colors.GREY_500,
+            ),
             height=120, alignment=alignment.Alignment(0, 0), visible=False,
         )
         self.stats_bar_chart = BarChart(
@@ -39,7 +44,10 @@ class StatsView:
         )
         self.stats_bar_legend = Row(spacing=0, wrap=True)
         self.stats_bar_empty = Container(
-            content=Text(self.t("no_tree_available"), size=16, color=Colors.GREY_500, font_family=self._font()),
+            content=self.app.dtext(
+                "no_tree_available", size=14, secondary_size=11,
+                color=Colors.GREY_500, secondary_color=Colors.GREY_500,
+            ),
             height=120, alignment=alignment.Alignment(0, 0), visible=False,
         )
 
@@ -47,16 +55,20 @@ class StatsView:
             content=ListView([
                 Container(
                     content=Column([
-                        Row([
-                            Text(self.t("statistics"), size=24, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700, expand=True),
-                        ]),
+                        self.app.dtext(
+                            "statistics", size=22, secondary_size=14,
+                            color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True,
+                        ),
                         Divider(height=2, color=Colors.GREEN_200),
-                        Container(height=20),
-                        self.stats_total_label,
-                        Container(height=10),
-                        self.stats_searched_label,
-                        Container(height=20),
-                        Text(self.t("heatmap_title"), size=16, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700),
+                        Container(height=16),
+                        self.stats_total_block,
+                        Container(height=8),
+                        self.stats_searched_block,
+                        Container(height=18),
+                        self.app.dtext(
+                            "heatmap_title", size=15, secondary_size=12,
+                            color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True,
+                        ),
                         Divider(height=2),
                         Container(
                             content=self.stats_heatmap_grid,
@@ -68,8 +80,11 @@ class StatsView:
                         self.stats_heatmap_empty,
                         Container(height=10),
                         self.stats_heatmap_legend,
-                        Container(height=30),
-                        Text(self.t("barchart_title"), size=16, weight=FontWeight.BOLD, font_family=self._font(), color=Colors.GREEN_700),
+                        Container(height=28),
+                        self.app.dtext(
+                            "barchart_title", size=15, secondary_size=12,
+                            color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True,
+                        ),
                         Divider(height=2),
                         self.stats_bar_chart,
                         self.stats_bar_empty,
@@ -84,13 +99,19 @@ class StatsView:
 
     def show(self):
         self.app._switch_view(self.container)
-        self.app.nav_bar.selected_index = 0
-        self.app.nav_bar.update()
+        self.app.set_nav_index(0)
         self.app.page.bottom_appbar = None
         self.app.back_btn.on_click = lambda _: self.app.list_view.show()
         self.app.app_bar.leading = self.app.back_btn
         self.app.page.update()
         self.load_stats()
+
+    def _set_count(self, block: Column, key: str, value: int, color: str):
+        block.controls = [
+            arabic_text(f"{self.app.ar(key)}{value}", size=16, color=color, bold=True),
+            latin_text(f"{self.app.sec(key)}{value}", size=12, color=color, bold=True),
+        ]
+        block.update()
 
     def load_stats(self):
         try:
@@ -99,14 +120,14 @@ class StatsView:
             else:
                 trees = get_all_trees()
         except Exception as ex:
-            self.app.logger.error("Failed to load stats: %s", ex)
-            self.app.show_snack("Error loading statistics", Colors.RED)
+            self.app.logger.error("Failed to load stats: %s", ex, exc_info=True)
+            self.app.show_key_snack("error_stats", Colors.RED)
             return
 
         total = len(trees)
-        searched = sum(1 for t in trees if t.get("visits"))
-        self.stats_total_label.value = f"Total Trees: {total}"
-        self.stats_searched_label.value = f"Searched Trees: {searched}"
+        with_visits = sum(1 for t in trees if t.get("visits"))
+        self._set_count(self.stats_total_block, "total_trees", total, Colors.GREEN_700)
+        self._set_count(self.stats_searched_block, "trees_with_visits", with_visits, Colors.BLUE_700)
 
         # --- Heatmap data ---
         matrix = {}
@@ -133,7 +154,7 @@ class StatsView:
             header = Row([
                 Container(width=40, height=24),
                 *[Container(
-                    content=Text(f"Z{z}", size=11, weight=FontWeight.BOLD, font_family="Comfortaa", color=Colors.GREEN_800, text_align=ft.TextAlign.CENTER),
+                    content=latin_text(f"Z{z}", size=10, color=Colors.GREEN_800, bold=True, text_align=ft.TextAlign.CENTER),
                     expand=True, alignment=alignment.Alignment(0, 0),
                 ) for z in zones],
             ], spacing=2, vertical_alignment=CrossAxisAlignment.CENTER)
@@ -141,7 +162,7 @@ class StatsView:
 
             for s in sectors:
                 row = [Container(
-                    content=Text(f"S{s}", size=11, weight=FontWeight.BOLD, font_family="Comfortaa", color=Colors.GREEN_800),
+                    content=latin_text(f"S{s}", size=10, color=Colors.GREEN_800, bold=True),
                     width=40, height=40, alignment=alignment.Alignment(0, 0),
                 )]
                 for z in zones:
@@ -152,7 +173,12 @@ class StatsView:
                     b = int(220 - 150 * intensity)
                     hex_color = f"#{r:02x}{g:02x}{b:02x}"
                     row.append(Container(
-                        content=Text(str(cnt) if cnt else "", size=12, font_family="Comfortaa", color=Colors.WHITE if intensity > 0.5 else Colors.GREY_800, text_align=ft.TextAlign.CENTER),
+                        content=latin_text(
+                            str(cnt) if cnt else "",
+                            size=11,
+                            color=Colors.WHITE if intensity > 0.5 else Colors.GREY_800,
+                            text_align=ft.TextAlign.CENTER,
+                        ),
                         expand=True, height=40, bgcolor=hex_color, alignment=alignment.Alignment(0, 0),
                         border_radius=BorderRadius(3, 3, 3, 3),
                     ))
@@ -171,7 +197,11 @@ class StatsView:
                 hex_color = f"#{r:02x}{g:02x}{b:02x}"
                 self.stats_heatmap_legend.controls.append(
                     Container(
-                        content=Text(str(int(p * 100)) + "%", size=9, font_family="Comfortaa", color=Colors.WHITE if p > 0.5 else Colors.GREY_800, text_align=ft.TextAlign.CENTER),
+                        content=latin_text(
+                            str(int(p * 100)) + "%", size=9,
+                            color=Colors.WHITE if p > 0.5 else Colors.GREY_800,
+                            text_align=ft.TextAlign.CENTER,
+                        ),
                         width=50, height=24, bgcolor=hex_color, alignment=alignment.Alignment(0, 0),
                     )
                 )
@@ -210,7 +240,7 @@ class StatsView:
                                 to_y=cnt,
                                 color=color,
                                 width=20,
-                                tooltip=f"S{s}: {cnt} trees",
+                                tooltip=f"S{s}: {cnt}",
                                 border_radius=BorderRadius(4, 4, 0, 0),
                             )
                         ],
@@ -221,7 +251,7 @@ class StatsView:
             self.stats_bar_chart.max_y = bar_max + 1
             self.stats_bar_chart.bottom_axis = ChartAxis(
                 labels=[
-                    ChartAxisLabel(value=i, label=Text(f"S{s}", size=11, font_family="Comfortaa"))
+                    ChartAxisLabel(value=i, label=latin_text(f"S{s}", size=10))
                     for i, s in enumerate(sorted_sectors)
                 ],
                 label_size=40,
@@ -234,7 +264,7 @@ class StatsView:
                 self.stats_bar_legend.controls.append(
                     Row([
                         Container(width=12, height=12, bgcolor=color, border_radius=BorderRadius(3, 3, 3, 3)),
-                        Text(f"S{s}: {cnt}", size=11, font_family="Comfortaa"),
+                        latin_text(f"S{s}: {cnt}", size=10),
                     ], spacing=4)
                 )
 
@@ -242,5 +272,5 @@ class StatsView:
         self.stats_heatmap_legend.update()
         self.stats_bar_chart.update()
         self.stats_bar_legend.update()
-        self.stats_total_label.update()
-        self.stats_searched_label.update()
+        self.stats_heatmap_empty.update()
+        self.stats_bar_empty.update()

@@ -3,10 +3,15 @@ import os
 import logging
 import urllib.request
 from datetime import datetime
+from urllib.parse import quote
 
 logger = logging.getLogger("farmtree")
 
-_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "..", "assets", "firebase_config.json")
+_PROJECT_ROOT = os.path.join(os.path.dirname(__file__), "..")
+_CONFIG_PATHS = (
+    os.path.join(_PROJECT_ROOT, "data", "firebase_config.json"),
+    os.path.join(_PROJECT_ROOT, "assets", "firebase_config.json"),
+)
 _project_id = None
 _api_key = None
 
@@ -15,15 +20,31 @@ def _load_config():
     global _project_id, _api_key
     if _project_id is not None:
         return True
-    try:
-        with open(_CONFIG_PATH, "r") as f:
-            cfg = json.load(f)
-        _project_id = cfg["project_id"]
-        _api_key = cfg["api_key"]
+
+    env_project = os.environ.get("FIREBASE_PROJECT_ID", "").strip()
+    env_key = os.environ.get("FIREBASE_API_KEY", "").strip()
+    if env_project and env_key:
+        _project_id, _api_key = env_project, env_key
         return True
-    except Exception as ex:
-        logger.warning("Firebase config not loaded: %s", ex)
-        return False
+
+    for path in _CONFIG_PATHS:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+        except FileNotFoundError:
+            continue
+        except Exception as ex:
+            logger.warning("Firebase config %s not loaded: %s", path, ex)
+            continue
+        project_id = (cfg.get("project_id") or "").strip()
+        api_key = (cfg.get("api_key") or "").strip()
+        if not project_id or not api_key:
+            continue
+        _project_id = project_id
+        _api_key = api_key
+        return True
+    logger.info("No Firebase config with credentials found; cloud storage is disabled")
+    return False
 
 
 COLLECTION = "Trees"
@@ -60,10 +81,10 @@ def _to_firestore_doc(data: dict) -> dict:
             continue
         if isinstance(v, str):
             fields[k] = {"stringValue": v}
-        elif isinstance(v, (int, float)):
-            fields[k] = {"doubleValue": v}
         elif isinstance(v, bool):
             fields[k] = {"booleanValue": v}
+        elif isinstance(v, (int, float)):
+            fields[k] = {"doubleValue": v}
         elif isinstance(v, list):
             fields[k] = {"arrayValue": {"values": [_to_firestore_value(item) for item in v]}}
         elif isinstance(v, dict):
@@ -76,10 +97,10 @@ def _to_firestore_value(v):
         return {"nullValue": None}
     if isinstance(v, str):
         return {"stringValue": v}
-    if isinstance(v, (int, float)):
-        return {"doubleValue": v}
     if isinstance(v, bool):
         return {"booleanValue": v}
+    if isinstance(v, (int, float)):
+        return {"doubleValue": v}
     if isinstance(v, list):
         return {"arrayValue": {"values": [_to_firestore_value(item) for item in v]}}
     if isinstance(v, dict):
@@ -134,6 +155,13 @@ def _from_firestore_value(v):
 
 def is_available() -> bool:
     return _load_config()
+
+
+def health_check() -> bool:
+    if not _load_config():
+        return False
+    result = _firestore_request("GET", _firestore_url() + "&pageSize=1")
+    return result is not None
 
 
 def check_tree_code_unique(tree_code: str, exclude_id: str = None) -> bool:
@@ -220,12 +248,19 @@ def get_tree_firestore(doc_id: str) -> dict | None:
 def get_all_trees_firestore() -> list[dict]:
     if not _load_config():
         return []
-    url = _firestore_url()
-    result = _firestore_request("GET", url)
-    if not result:
-        return []
-    docs = result.get("documents", [])
-    trees = [_from_firestore_doc(d) for d in docs]
+    trees = []
+    page_token = None
+    for _ in range(100):
+        url = _firestore_url() + "&pageSize=300"
+        if page_token:
+            url += "&pageToken=" + quote(page_token)
+        result = _firestore_request("GET", url)
+        if not result:
+            break
+        trees.extend(_from_firestore_doc(d) for d in result.get("documents", []))
+        page_token = result.get("nextPageToken")
+        if not page_token:
+            break
     trees.sort(key=lambda x: x.get("last_visit_dt", ""), reverse=True)
     return trees
 
@@ -257,11 +292,12 @@ def update_tree_firestore(
     if longitude is not None:
         updates["longitude"] = longitude
     if updates:
-        merged = {k: v for k, v in existing.items() if k not in ("id",) and not isinstance(v, (list, dict))}
-        merged["updated_at"] = datetime.now().strftime("%Y/%m/%d %H:%M")
-        merged.update(updates)
-        url = _firestore_url(doc_id=doc_id)
-        result = _firestore_request("PATCH", url, _to_firestore_doc(merged))
+        updates["updated_at"] = datetime.now().strftime("%Y/%m/%d %H:%M")
+        mask = "&".join(
+            f"updateMask.fieldPaths={quote(field, safe='')}" for field in updates
+        )
+        url = _firestore_url(doc_id=doc_id) + "&" + mask
+        result = _firestore_request("PATCH", url, _to_firestore_doc(updates))
         return result is not None
     return True
 

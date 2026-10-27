@@ -6,101 +6,35 @@ from flet import (
     Stack, alignment, TextStyle,
 )
 from app.config import STATUS_LOOKUP
-from app.database import get_trees_slice, search_trees, count_trees, invalidate_cache, _enrich_tree
+from app.database import get_trees_slice, search_trees, count_trees, invalidate_cache
+from app.views.components import (
+    text_pair, latin_text, arabic_text, localized_kind, localized_status,
+    LATIN_FONT, LATIN_BOLD_FONT,
+)
 
 
 class TreeListView:
+    SORT_OPTIONS = {
+        "last_visit_dt": "sort_last_visit",
+        "tree_code": "sort_tree_code",
+        "kind": "sort_kind",
+        "variety": "sort_variety",
+        "last_status": "sort_status",
+    }
+
     def __init__(self, app):
         self.app = app
         self.per_page = 20
-        self.PAGE_CHUNK = 1000
         self.current_page = 0
+        self._total = 0
         self._is_loading = False
-        self.sort_options = ['Tree Code', 'Kind', 'Variety', 'Status', 'Last Visit']
-        self.sort_by = 'last_visit_dt'  # default sort
-
-
-    def _create_tree_card(self, tree: dict):
-        from app.database import _enrich_tree
-        enriched = _enrich_tree(tree)
-        last_photo = enriched.get('last_photo')
-
-        if last_photo and last_photo.get('b64'):
-            from flet import Image
-            photo_control = Image(
-                src_base64=last_photo['b64'],
-                width=60,
-                height=60,
-                fit='cover',
-                border_radius=8,
-            )
-        else:
-            from flet import Container, Icon
-            photo_control = Container(
-                content=Icon(Icons.PARK, size=40, color='GREY_300'),
-                width=60,
-                height=60,
-                alignment='center',
-            )
-
-        tree_code = tree.get('tree_code', '')
-        kind = tree.get('kind', '')
-        variety = tree.get('variety', '')
-        last_status = tree.get('last_status', '')
-
-        from app.config import STATUS_LOOKUP
-        status_text = STATUS_LOOKUP.get(last_status, last_status) if last_status else ''
-
-        from flet import Text, Row, Column, Icons, FontWeight, BorderRadius, Radius, Padding, Margin
-        from flet.controls.nested_row import Row as FletRow
-        from flet.controls.column import Column as FletColumn
-
-        title_text = Text(
-            tree_code or 'unknown',
-            size=12,
-            weight=FontWeight.BOLD,
-            font_family=self._font(),
-        )
-
-        subtitle_text = Text(
-            f'{kind} {variety}'.strip() or 'no details',
-            size=11,
-            color='GREY_600',
-            font_family=self._font(),
-        )
-
-        status_row = Row([
-            Icon(
-                Icons.CHECK_CIRCLE if last_status == 'healthy' else Icons.ERROR,
-                size=12,
-                color='GREEN_700' if last_status == 'healthy' else 'RED_600',
-            ),
-            Text(status_text or 'unknown', size=11, color='GREY_600', font_family=self._font()),
-        ], spacing=4)
-
-        card = Card(
-            content=Container(
-                content=Row([
-                    photo_control,
-                    Column([
-                        title_text,
-                        subtitle_text,
-                        status_row,
-                    ], spacing=2, expand=True),
-                ], padding=Padding(8, 8, 8, 8), spacing=8),
-                width=160,
-                padding=Padding(0),
-            ),
-            elevation=2,
-            margin=Margin(0, 0, 4, 0),
-        )
-        return card
+        self.sort_by = "last_visit_dt"
 
     def t(self, key: str) -> str:
         return self.app.t(key)
 
     def _font(self) -> str:
-        return self.app._font()
+        return LATIN_FONT
 
     def setup(self):
         self.tree_list = ListView(expand=True, spacing=8, padding=Padding(10, 10, 10, 90))
@@ -108,27 +42,50 @@ class TreeListView:
         self.empty_state = Container(
             content=Column([
                 Icon(Icons.PARK, size=80, color=Colors.GREY_300),
-                Text(self.t("no_trees_found"), size=18, color=Colors.GREY_500, font_family=self._font()),
-                Text(self.t("tap_to_add"), size=14, color=Colors.GREY_400, font_family=self._font()),
+                self.app.dtext("no_trees_found", size=16, secondary_size=13, color=Colors.GREY_500, secondary_color=Colors.GREY_500, align=ft.TextAlign.CENTER),
+                self.app.dtext("tap_to_add", size=12, secondary_size=10, color=Colors.GREY_400, secondary_color=Colors.GREY_400, align=ft.TextAlign.CENTER),
             ], horizontal_alignment=CrossAxisAlignment.CENTER, spacing=10),
             alignment=alignment.Alignment(0, 0),
             expand=True,
             visible=False,
         )
+
         self.sort_dropdown = ft.Dropdown(
-            options=[ft.dropdown.Option(opt) for opt in self.sort_options],
+            options=[
+                ft.dropdown.Option(key=key, text=self.app.dstring(label_key))
+                for key, label_key in self.SORT_OPTIONS.items()
+            ],
             value=self.sort_by,
-            width=120,
+            width=180,
             border=ft.InputBorder.OUTLINE,
-            text_style=TextStyle(font_family=self._font()),
+            text_style=TextStyle(font_family=LATIN_FONT, size=10),
         )
         self.sort_dropdown.on_change = self._on_sort_change
+
+        self.prev_btn = IconButton(
+            icon=Icons.CHEVRON_LEFT,
+            on_click=lambda _: self.prev_page(),
+            disabled=True,
+        )
+        self.next_btn = IconButton(
+            icon=Icons.CHEVRON_RIGHT,
+            on_click=lambda _: self.next_page(),
+            disabled=True,
+        )
+        self.page_label_ar = arabic_text("", size=12, bold=True)
+        self.page_label_sec = latin_text("", size=10, color=Colors.GREY_600)
+        self.page_label = Column(
+            [self.page_label_ar, self.page_label_sec],
+            spacing=0,
+            tight=True,
+            horizontal_alignment=CrossAxisAlignment.CENTER,
+        )
         self.pagination_controls = Row([
-            IconButton(icon=Icons.CHEVRON_LEFT, on_click=lambda _: self.prev_page(), disabled=True),
-            Text(self.t("page") + "1 / 1", size=14, font_family=self._font()),
+            self.prev_btn,
+            self.page_label,
             self.sort_dropdown,
-            IconButton(icon=Icons.CHEVRON_RIGHT, on_click=lambda _: self.next_page(), disabled=True),
-        ], alignment=MainAxisAlignment.CENTER)
+            self.next_btn,
+        ], alignment=MainAxisAlignment.CENTER, spacing=6)
 
         self.pagination_bar = BottomAppBar(
             content=Container(
@@ -139,16 +96,13 @@ class TreeListView:
             bgcolor=Colors.WHITE,
         )
 
-        self.sort_options = ["Tree Code", "Kind", "Variety", "Status", "Last Visit"]
-        self.sort_by = "last_visit_dt"  # default sort
-
         self.loading_overlay = Container(
             content=Column([
                 Container(height=180),
                 ProgressRing(width=56, height=56, color=Colors.GREEN_700),
                 Container(height=20),
-                Text(self.t("loading"), size=18, font_family=self._font(), color=Colors.GREEN_700, weight=FontWeight.BOLD),
-                Text(self.t("loading_sub"), size=13, font_family=self._font(), color=Colors.GREY_500),
+                self.app.dtext("loading", size=16, secondary_size=13, color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True),
+                self.app.dtext("loading_sub", size=12, secondary_size=10, color=Colors.GREY_500, secondary_color=Colors.GREY_500),
             ], horizontal_alignment=CrossAxisAlignment.CENTER, spacing=4),
             alignment=alignment.Alignment(0, 0),
             bgcolor=Colors.with_opacity(0.92, Colors.WHITE),
@@ -194,62 +148,63 @@ class TreeListView:
         try:
             if self.app.search_query or self.app.filter_kind or self.app.filter_status:
                 trees = search_trees(self.app.search_query, self.app.filter_kind, self.app.filter_status)
-                total = len(trees)
             else:
-                batch_end = (self.current_page + 1) * self.per_page
-                batch_end = ((batch_end - 1) // self.PAGE_CHUNK + 1) * self.PAGE_CHUNK
-                trees = get_trees_slice(0, batch_end)
                 total = count_trees()
-                # Apply sort
-                reverse = self.sort_by != 'last_visit_dt'
-                if self.sort_by == 'tree_code':
-                    trees.sort(key=lambda t: t.get('tree_code', ''), reverse=reverse)
-                elif self.sort_by == 'kind':
-                    trees.sort(key=lambda t: t.get('kind', ''), reverse=reverse)
-                elif self.sort_by == 'variety':
-                    trees.sort(key=lambda t: t.get('variety', ''), reverse=reverse)
-                elif self.sort_by == 'status':
-                    trees.sort(key=lambda t: t.get('last_status', ''), reverse=reverse)
-                else:  # last_visit_dt
-                    trees.sort(key=lambda t: t.get('last_visit_dt', ''), reverse=reverse)
+                trees = get_trees_slice(0, total)
+            trees = self._sort_trees(trees)
+            total = len(trees)
+            self._total = total
         except Exception as ex:
             self.app.logger.error("Failed to load trees: %s", ex, exc_info=True)
-            self.app.show_snack("Error loading trees", Colors.RED)
+            self.app.show_key_snack("error_loading", Colors.RED)
             self.hide_loading_overlay()
             self._is_loading = False
             return
 
-        self.app.tree_count_badge.content = Text(str(total), size=11, weight=FontWeight.BOLD, font_family="Comfortaa", color=Colors.WHITE)
+        self.app.tree_count_badge.content = latin_text(str(total), size=11, bold=True, color=Colors.WHITE)
         self.app.tree_count_badge.visible = total > 0
 
         if not total:
+            self.current_page = 0
             self.tree_list.visible = False
             self.empty_state.visible = True
-            self.pagination_controls.visible = False
+            self.pagination_bar.visible = False
         else:
+            total_pages = max(1, (total + self.per_page - 1) // self.per_page)
+            if self.current_page >= total_pages:
+                self.current_page = total_pages - 1
             self.tree_list.visible = True
             self.empty_state.visible = False
-            self.pagination_controls.visible = True
+            self.pagination_bar.visible = True
             start = self.current_page * self.per_page
             end = min(start + self.per_page, total)
-            page_trees = trees[start:end]
-            for tree in page_trees:
+            for tree in trees[start:end]:
                 self.tree_list.controls.append(self._create_tree_card(tree))
 
         self._update_pagination(total)
         self.app.tree_count_badge.update()
         self.tree_list.update()
         self.empty_state.update()
-        self.pagination_controls.update()
         self.hide_loading_overlay()
         self._is_loading = False
 
+    def _sort_trees(self, trees):
+        key = self.sort_by if self.sort_by in self.SORT_OPTIONS else "last_visit_dt"
+        reverse = key == "last_visit_dt"
+        return sorted(trees, key=lambda t: (t.get(key) or ""), reverse=reverse)
+
     def _update_pagination(self, total):
         total_pages = max(1, (total + self.per_page - 1) // self.per_page)
-        self.pagination_controls.controls[0].disabled = self.current_page == 0
-        self.pagination_controls.controls[2].disabled = self.current_page >= total_pages - 1
-        self.pagination_controls.controls[1].value = f"Page {self.current_page + 1} / {total_pages} [{self.sort_by}]"
+        if self.current_page >= total_pages:
+            self.current_page = total_pages - 1
+        self.prev_btn.disabled = self.current_page == 0
+        self.next_btn.disabled = self.current_page >= total_pages - 1
+        self.page_label_ar.value = f"{self.app.ar('page')}{self.current_page + 1} / {total_pages}"
+        self.page_label_sec.value = f"{self.app.sec('page')}{self.current_page + 1} / {total_pages}"
+        self.pagination_controls.visible = total > 0
+        self.page_label.update()
         self.pagination_controls.update()
+        self.pagination_bar.update()
 
     def prev_page(self):
         if self.current_page > 0:
@@ -257,33 +212,54 @@ class TreeListView:
             self.load_trees()
 
     def next_page(self):
-        self.current_page += 1
-        self.load_trees()
+        total_pages = max(1, (self._total + self.per_page - 1) // self.per_page)
+        if self.current_page + 1 < total_pages:
+            self.current_page += 1
+            self.load_trees()
 
     def _on_sort_change(self, e):
-        self.sort_by = e.control.value
+        self.sort_by = e.control.value or "last_visit_dt"
         self.current_page = 0
         self.load_trees()
 
-    def _update_pagination(self, tree: dict):
+    def _photo_src(self, photo: str) -> str:
+        if not photo:
+            return ""
+        if photo.startswith(("data:", "http://", "https://")):
+            return photo
+        if "\\" in photo or (len(photo) > 2 and photo[1] == ":"):
+            return ""
+        return f"data:image/jpeg;base64,{photo}"
+
+    def _create_tree_card(self, tree: dict):
         tree_code = tree.get("tree_code", "Unknown")
         kind = tree.get("kind", "")
         variety = tree.get("variety", "")
-        last_status = tree.get("last_status", "No visits")
+        last_status = tree.get("last_status", "")
         last_photo = tree.get("last_photo", "")
         lat = tree.get("latitude", "")
         lon = tree.get("longitude", "")
 
         status_color = STATUS_LOOKUP.get(last_status, "#455A64")
+        status_ar = localized_status(last_status, "ar") or self.app.ar("no_visits")
+        status_sec = localized_status(last_status, self.app.secondary_lang) or self.app.sec("no_visits")
         status_badge = Container(
-            content=Text(last_status, size=13, weight=FontWeight.BOLD, font_family="Comfortaa", color=Colors.WHITE),
+            content=text_pair(
+                status_ar,
+                status_sec,
+                size=11,
+                secondary_size=9,
+                color=Colors.WHITE,
+                secondary_color=Colors.WHITE,
+                bold=True,
+            ),
             bgcolor=status_color,
-            padding=Padding(12, 4, 12, 4),
-            border_radius=BorderRadius(20, 20, 20, 20),
+            padding=Padding(8, 3, 8, 3),
+            border_radius=BorderRadius(12, 12, 12, 12),
         )
 
-        if last_photo:
-            photo_src = last_photo if last_photo.startswith("data:") else f"data:image/jpeg;base64,{last_photo}"
+        photo_src = self._photo_src(last_photo)
+        if photo_src:
             leading = Container(
                 width=60, height=60,
                 border_radius=BorderRadius(8, 8, 8, 8),
@@ -298,16 +274,28 @@ class TreeListView:
                 bgcolor=Colors.GREEN_50,
             )
 
-        subtitle = Column([
-            Row([
-                Text(kind, size=13, color=Colors.GREY_700, font_family="Comfortaa"),
-                Text(f" \u2022 {variety}" if variety else "", size=13, color=Colors.GREY_700, font_family="Comfortaa"),
-            ], spacing=0),
-            Row([
-                Text(f"Lat: {lat}, Lon: {lon}" if lat or lon else "No location", size=12, color=Colors.GREY_500, font_family="Comfortaa"),
-            ], spacing=0),
-            Row([status_badge], spacing=8),
-        ], spacing=4, tight=True)
+        kind_ar = localized_kind(kind, "ar")
+        kind_sec = localized_kind(kind, self.app.secondary_lang)
+        if variety:
+            kind_sec = f"{kind_sec} • {variety}" if kind_sec else variety
+        kind_control = text_pair(kind_ar, kind_sec, size=12, secondary_size=10)
+
+        if lat or lon:
+            location_control = text_pair(
+                f"{self.app.ar('location')}: {lat}, {lon}",
+                f"{self.app.sec('location')}: {lat}, {lon}",
+                size=11,
+                secondary_size=9,
+                color=Colors.GREY_600,
+                secondary_color=Colors.GREY_600,
+            )
+        else:
+            location_control = self.app.dtext(
+                "no_location", size=11, secondary_size=9,
+                color=Colors.GREY_500, secondary_color=Colors.GREY_500,
+            )
+
+        subtitle = Column([kind_control, location_control, Row([status_badge])], spacing=3, tight=True)
 
         def on_tap(e):
             self.app.detail_view.show_tree_detail(tree)
@@ -315,10 +303,10 @@ class TreeListView:
         def on_long_press(e):
             self.app.show_tree_context_menu(tree)
 
-        card = Card(
+        return Card(
             content=ListTile(
                 leading=leading,
-                title=Text(tree_code, weight=FontWeight.BOLD, size=16, font_family="Comfortaa"),
+                title=latin_text(tree_code, size=15, bold=True),
                 subtitle=subtitle,
                 trailing=IconButton(icon=Icons.CHEVRON_RIGHT, on_click=lambda _, t=tree: self.app.detail_view.show_tree_detail(t)),
                 on_click=on_tap,
@@ -328,4 +316,3 @@ class TreeListView:
             elevation=2,
             margin=Margin(0, 0, 0, 0),
         )
-        return card
