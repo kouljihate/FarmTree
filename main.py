@@ -625,6 +625,12 @@ class TreesApp:
                   self.detail_view.container, self.settings_view.container, self.stats_view.container,
                   self.sync_view.container, self.login_view.container):
             c.visible = (c is container)
+        # The login screen is full-screen: no app bar and no bottom navigation.
+        is_login = (container is self.login_view.container)
+        if getattr(self, "app_bar", None) is not None:
+            self.page.appbar = None if is_login else self.app_bar
+        if getattr(self, "nav_bar", None) is not None:
+            self.page.navigation_bar = None if is_login else self.nav_bar
         self._set_back_guard(container is not self.list_view.container)
         self.main_container.update()
 

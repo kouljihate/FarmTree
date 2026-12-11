@@ -233,4 +233,4 @@ merged manifest. Check a build with `aapt2 dump badging` before shipping.
 ---
 
 **Status**: COMPLETE WORKING APPLICATION
-**Version**: 1.24.0
+**Version**: 1.24.1

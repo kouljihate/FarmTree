@@ -39,7 +39,7 @@ _version_file = PROJECT_ROOT / "version.py"
 _ns = {}
 exec(_version_file.read_text(), _ns)
 APP_VERSION = _ns["version"]
-BUILD_NUMBER = 68
+BUILD_NUMBER = 69
 
 
 def _keystore_setting(name: str, default: str = "") -> str:
