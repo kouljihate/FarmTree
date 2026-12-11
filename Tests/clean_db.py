@@ -22,6 +22,11 @@ from app import database  # noqa: E402
 
 
 def main() -> None:
+    if "--yes" not in sys.argv:
+        print("This deletes every tree record and every captured photo.")
+        print(f"Database: {database.DB_PATH}")
+        print("Run again with --yes to confirm.")
+        return
     db = database.get_db()
     tree_table = db.table("trees")
 

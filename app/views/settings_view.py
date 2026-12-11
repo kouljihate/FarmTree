@@ -1,13 +1,15 @@
 import flet as ft
 from flet import (
-    Container, Row, Column, Card, ListTile, AlertDialog,
+    Container, Row, Column, Card, ListTile, AlertDialog, OutlinedButton,
     TextButton, Divider, Icon, Icons, Colors, Padding,
     ScrollMode, IconButton, BorderRadius,
     MainAxisAlignment, CrossAxisAlignment,
 )
 from app.config import LOCAL_ONLY
-from app.settings import LANGUAGES
-from app.views.components import text_pair, latin_text, arabic_text
+from app import mongo_sync
+from app.database import export_backup_bytes, import_backup_bytes
+from app.settings import LANGUAGES, FONT_SCALES
+from app.views.components import latin_text, arabic_text
 
 
 class SettingsView:
@@ -55,6 +57,22 @@ class SettingsView:
                     elevation=2,
                 ),
                 Container(height=5),
+                self._font_size_card(),
+                Container(height=5),
+                self._database_card(),
+                Container(height=5),
+                self._backup_card(),
+                Container(height=5),
+                Card(
+                    content=ListTile(
+                        leading=Icon(Icons.LOGOUT, color=Colors.RED_700),
+                        title=self.app.dtext("logout", size=13, secondary_size=10, bold=True),
+                        subtitle=self.app.dtext("logout", size=11, secondary_size=9, color=Colors.GREY_600, secondary_color=Colors.GREY_600),
+                        on_click=lambda e: self.app.logout(),
+                    ),
+                    elevation=2,
+                ),
+                Container(height=5),
                 Card(
                     content=ListTile(
                         leading=Icon(Icons.HELP, color=Colors.GREEN_700),
@@ -93,6 +111,399 @@ class SettingsView:
             visible=False,
         )
 
+    def _dialog_width(self, default: int = 420) -> int:
+        """Dialog width that still fits a phone screen."""
+        width = getattr(self.app.page, "width", None)
+        if not isinstance(width, (int, float)) or width <= 0:
+            return default
+        return int(max(240, min(default, width - 48)))
+
+    def _backup_card(self):
+        return Card(
+            content=Container(
+                content=Column([
+                    Row([
+                        Icon(Icons.BACKUP, color=Colors.GREEN_700),
+                        Column([
+                            self.app.dtext("backup", size=13, secondary_size=10, bold=True),
+                            self.app.dtext(
+                                "backup_sub", size=11, secondary_size=9,
+                                color=Colors.GREY_600, secondary_color=Colors.GREY_600,
+                            ),
+                        ], spacing=2, expand=True, tight=True),
+                    ], spacing=10, vertical_alignment=CrossAxisAlignment.CENTER),
+                    Divider(height=8),
+                    Row([
+                        OutlinedButton(
+                            content=self.app.btn_label("backup_action", color=Colors.GREEN_700, size=12),
+                            icon=Icons.SAVE_ALT,
+                            icon_color=Colors.GREEN_700,
+                            on_click=self.backup_data,
+                        ),
+                        OutlinedButton(
+                            content=self.app.btn_label("restore_action", color=Colors.ORANGE_800, size=12),
+                            icon=Icons.RESTORE,
+                            icon_color=Colors.ORANGE_800,
+                            on_click=self.restore_data,
+                        ),
+                    ], spacing=8, wrap=True, alignment=MainAxisAlignment.CENTER),
+                ], spacing=8, tight=True),
+                padding=Padding(16, 10, 16, 10),
+            ),
+            elevation=2,
+        )
+
+    # ------------------------------------------------------------------ #
+    # Database / cloud sync
+    # ------------------------------------------------------------------ #
+    DB_STATUS_KEYS = {
+        mongo_sync.NOT_CONFIGURED: "db_not_configured",
+        mongo_sync.DRIVER_MISSING: "db_driver_missing",
+        mongo_sync.READY: "db_ready",
+        mongo_sync.OK: "db_ok",
+        mongo_sync.ERROR: "db_error",
+    }
+    DB_STATUS_COLORS = {
+        mongo_sync.OK: Colors.GREEN_700,
+        mongo_sync.READY: Colors.BLUE_700,
+        mongo_sync.NOT_CONFIGURED: Colors.ORANGE_800,
+        mongo_sync.DRIVER_MISSING: Colors.RED_700,
+        mongo_sync.ERROR: Colors.RED_700,
+    }
+
+    def _db_status_pair(self, code: str):
+        color = self.DB_STATUS_COLORS.get(code, Colors.GREY_700)
+        return self.app.dtext(
+            self.DB_STATUS_KEYS.get(code, "db_status"),
+            size=11, secondary_size=9, color=color, secondary_color=color, bold=True,
+        )
+
+    def _db_last_sync_pair(self, stamp):
+        if not stamp:
+            return self.app.dtext(
+                "never", size=11, secondary_size=9,
+                color=Colors.GREY_600, secondary_color=Colors.GREY_600,
+            )
+        return latin_text(self._format_stamp(stamp), size=11, color=Colors.GREY_800)
+
+    @staticmethod
+    def _format_stamp(stamp: str) -> str:
+        """UTC ISO stamp from the sync state, shown in the device's local time."""
+        from datetime import datetime
+        try:
+            moment = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except ValueError:
+            return str(stamp)
+        try:
+            moment = moment.astimezone()
+        except Exception:
+            pass
+        return moment.strftime("%Y-%m-%d %H:%M")
+
+    def _database_card(self):
+        """Status of the store plus the last sync, in Settings → General."""
+        status = mongo_sync.status()
+        self.db_status_holder = Container(content=self._db_status_pair(status["code"]))
+        self.db_last_sync_holder = Container(
+            content=self._db_last_sync_pair(status["last_sync"])
+        )
+        self.db_target_holder = Container(
+            content=latin_text(status["target"], size=10, color=Colors.GREY_600),
+            visible=bool(status["target"]),
+        )
+        self.db_sync_btn = OutlinedButton(
+            content=self.app.btn_label("sync_now", color=Colors.GREEN_700, size=12),
+            icon=Icons.SYNC,
+            icon_color=Colors.GREEN_700,
+            on_click=self.sync_cloud,
+        )
+        return Card(
+            content=Container(
+                content=Column([
+                    Row([
+                        Icon(Icons.CLOUD, color=Colors.GREEN_700),
+                        Column([
+                            self.app.dtext("database", size=13, secondary_size=10, bold=True),
+                            self.app.dtext(
+                                "database_sub", size=11, secondary_size=9,
+                                color=Colors.GREY_600, secondary_color=Colors.GREY_600,
+                            ),
+                        ], spacing=2, expand=True, tight=True),
+                    ], spacing=10, vertical_alignment=CrossAxisAlignment.CENTER),
+                    Divider(height=8),
+                    Row([
+                        self.app.dtext(
+                            "db_status", size=11, secondary_size=8,
+                            color=Colors.GREY_700, secondary_color=Colors.GREY_700,
+                        ),
+                        self.db_status_holder,
+                    ], spacing=6, alignment=MainAxisAlignment.SPACE_BETWEEN),
+                    self.db_target_holder,
+                    Row([
+                        self.app.dtext(
+                            "last_sync", size=11, secondary_size=8,
+                            color=Colors.GREY_700, secondary_color=Colors.GREY_700,
+                        ),
+                        self.db_last_sync_holder,
+                    ], spacing=6, alignment=MainAxisAlignment.SPACE_BETWEEN),
+                    Divider(height=8),
+                    Row([
+                        self.db_sync_btn,
+                        OutlinedButton(
+                            content=self.app.btn_label("db_connection", color=Colors.BLUE_700, size=12),
+                            icon=Icons.KEY,
+                            icon_color=Colors.BLUE_700,
+                            on_click=self.edit_connection,
+                        ),
+                    ], spacing=8, wrap=True, alignment=MainAxisAlignment.CENTER),
+                ], spacing=6, tight=True),
+                padding=Padding(16, 10, 16, 10),
+            ),
+            elevation=2,
+        )
+
+    def _refresh_db_status(self):
+        """Re-read the sync state into the controls that are already on screen."""
+        status = mongo_sync.status()
+        try:
+            self.db_status_holder.content = self._db_status_pair(status["code"])
+            self.db_last_sync_holder.content = self._db_last_sync_pair(status["last_sync"])
+            self.db_target_holder.content = latin_text(status["target"], size=10, color=Colors.GREY_600)
+            self.db_target_holder.visible = bool(status["target"])
+            for control in (self.db_status_holder, self.db_last_sync_holder, self.db_target_holder):
+                control.update()
+        except (AttributeError, RuntimeError):
+            # Not built yet, or detached by a language/font rebuild: the next
+            # Settings build reads the state fresh anyway.
+            pass
+
+    async def sync_cloud(self, e=None):
+        """Manual sync from Settings; the app also syncs on its own when online."""
+        if not mongo_sync.is_configured():
+            self.app.show_key_snack("db_not_configured", Colors.ORANGE_800)
+            return
+        button = getattr(self, "db_sync_btn", None)
+        if button is not None:
+            button.disabled = True
+            try:
+                button.update()
+            except RuntimeError:
+                pass
+        try:
+            result = await self.app.run_sync()
+        except Exception as ex:
+            # Never let a sync failure surface as Flet's red error banner.
+            self.app.logger.warning("Sync from Settings failed: %s", ex)
+            result = {"ok": False, "error": str(ex), "pushed": 0, "pulled": 0, "failed": 0}
+        finally:
+            if button is not None:
+                button.disabled = False
+                try:
+                    button.update()
+                except RuntimeError:
+                    pass
+        self._refresh_db_status()
+        if result.get("ok") and result.get("failed"):
+            self.app.show_snack(
+                f"{self.app.ar('sync_partial')} ({result['failed']})",
+                f"{self.app.sec('sync_partial')} ({result['failed']})",
+                Colors.ORANGE_800,
+            )
+        elif result.get("ok"):
+            self.app.show_snack(
+                f"{self.app.ar('sync_done')} ↑{result.get('pushed', 0)} ↓{result.get('pulled', 0)}",
+                f"{self.app.sec('sync_done')} ↑{result.get('pushed', 0)} ↓{result.get('pulled', 0)}",
+                Colors.GREEN,
+            )
+        else:
+            key = "sync_busy" if result.get("error") == "busy" else "sync_failed"
+            self.app.show_key_snack(key, Colors.RED)
+
+    def edit_connection(self, e=None):
+        """Enter the cloud connection string. It is never shown again in full."""
+        status = mongo_sync.status()
+
+        field = ft.TextField(
+            label=self.app.dstring("db_connection"),
+            hint_text=self.app.dstring("db_connection_hint"),
+            password=True,
+            can_reveal_password=True,
+            autofocus=True,
+        )
+
+        def close(_=None):
+            self.app.page.pop_dialog()
+
+        def save(_=None):
+            if not mongo_sync.set_uri(field.value or ""):
+                self.app.show_key_snack("db_invalid", Colors.RED)
+                return
+            close()
+            self._refresh_db_status()
+            self.app.show_key_snack("db_saved", Colors.GREEN)
+
+        def forget(_=None):
+            mongo_sync.clear_uri()
+            close()
+            self._refresh_db_status()
+            self.app.show_key_snack("db_cleared", Colors.GREEN)
+
+        actions = [
+            TextButton(content=self.app.btn_label("cancel", color=Colors.GREY_800, size=13), on_click=close),
+            TextButton(content=self.app.btn_label("save", color=Colors.GREEN_700, size=13), on_click=save),
+        ]
+        if status["configured"]:
+            actions.insert(0, TextButton(
+                content=self.app.btn_label("clear", color=Colors.RED_700, size=13),
+                on_click=forget,
+            ))
+
+        self.app.page.show_dialog(AlertDialog(
+            title=self.app.dtext("db_connection", size=16, bold=True),
+            content=Column([
+                self.app.dtext(
+                    "db_connection_sub", size=11, secondary_size=9,
+                    color=Colors.GREY_600, secondary_color=Colors.GREY_600,
+                ),
+                latin_text(status["target"] or "—", size=10, color=Colors.GREY_700),
+                field,
+            ], spacing=8, tight=True),
+            actions=actions,
+        ))
+
+    async def backup_data(self, e=None):
+        picker = getattr(self.app, "file_picker", None)
+        if picker is None:
+            self.app.show_key_snack("file_picker_unavailable", Colors.RED)
+            return
+        from datetime import datetime
+        try:
+            data = export_backup_bytes()
+            path = await picker.save_file(
+                dialog_title=self.app.dstring("backup"),
+                file_name=f"farmtree-backup-{datetime.now():%Y%m%d-%H%M}.json",
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["json"],
+                src_bytes=data,
+            )
+        except Exception as ex:
+            self.app.logger.error("Backup failed: %s", ex, exc_info=True)
+            self.app.show_key_snack("backup_failed", Colors.RED)
+            return
+        if path:
+            self.app.show_key_snack("backup_done", Colors.GREEN)
+
+    async def restore_data(self, e=None):
+        picker = getattr(self.app, "file_picker", None)
+        if picker is None:
+            self.app.show_key_snack("file_picker_unavailable", Colors.RED)
+            return
+        try:
+            files = await picker.pick_files(
+                dialog_title=self.app.dstring("restore_title"),
+                file_type=ft.FilePickerFileType.CUSTOM,
+                allowed_extensions=["json"],
+                allow_multiple=False,
+                with_data=True,
+            )
+        except Exception as ex:
+            self.app.logger.error("Restore pick failed: %s", ex, exc_info=True)
+            self.app.show_key_snack("restore_failed", Colors.RED)
+            return
+        if not files:
+            return
+        data = files[0].bytes
+        if not data:
+            self.app.show_key_snack("restore_failed", Colors.RED)
+            return
+        self._confirm_restore(data)
+
+    def _confirm_restore(self, data: bytes):
+        async def do_restore(e=None):
+            self.app.page.pop_dialog()
+            try:
+                count = import_backup_bytes(data)
+            except Exception as ex:
+                self.app.logger.error("Restore failed: %s", ex, exc_info=True)
+                self.app.show_key_snack("restore_failed", Colors.RED)
+                return
+            self.app.logger.info("Restored %s trees from a backup", count)
+            self.app.list_view.show()
+            self.app.show_snack(
+                f"{self.app.ar('restore_done')} ({count})",
+                f"{self.app.sec('restore_done')} ({count})",
+                Colors.GREEN,
+            )
+
+        def cancel(e=None):
+            self.app.page.pop_dialog()
+
+        self.app.page.show_dialog(AlertDialog(
+            title=self.app.dtext("restore_title", size=16, bold=True),
+            content=self.app.dtext("restore_confirm", size=13),
+            actions=[
+                TextButton(content=self.app.btn_label("cancel", color=Colors.GREY_800, size=13), on_click=cancel),
+                TextButton(content=self.app.btn_label("restore_action", color=Colors.ORANGE_800, size=13), on_click=do_restore),
+            ],
+        ))
+
+    def _font_size_card(self):
+        return Card(
+            content=Container(
+                content=Column([
+                    Row([
+                        Icon(Icons.FORMAT_SIZE, color=Colors.GREEN_700),
+                        Column([
+                            self.app.dtext("font_size", size=13, secondary_size=10, bold=True),
+                            self.app.dtext(
+                                "font_size_sub", size=11, secondary_size=9,
+                                color=Colors.GREY_600, secondary_color=Colors.GREY_600,
+                            ),
+                        ], spacing=2, expand=True, tight=True),
+                    ], spacing=10, vertical_alignment=CrossAxisAlignment.CENTER),
+                    Divider(height=8),
+                    self._font_size_stepper("ar"),
+                    Divider(height=8),
+                    self._font_size_stepper("sec"),
+                ], spacing=8, tight=True),
+                padding=Padding(16, 10, 16, 10),
+            ),
+            elevation=2,
+        )
+
+    def _font_size_stepper(self, kind: str):
+        """One row: label, a sample in that script, and -/+ step buttons."""
+        index = self.app.font_scale_index(kind)
+        is_ar = kind == "ar"
+        label_key = "arabic_font_size" if is_ar else "sec_font_size"
+        # The sample is built at the current step, so it previews the real size.
+        sample = (
+            arabic_text(self.app.ar("tree"), size=14, color=Colors.GREY_700)
+            if is_ar else
+            latin_text(self.app.sec("tree"), size=14, color=Colors.GREY_700)
+        )
+        step_key = self.app.font_scale_key(kind)
+        return Row([
+            Column([
+                self.app.dtext(label_key, size=12, secondary_size=9, bold=True),
+                sample,
+            ], spacing=0, expand=True, tight=True),
+            IconButton(
+                Icons.REMOVE, icon_color=Colors.GREEN_700, icon_size=18,
+                disabled=index == 0, tooltip=self.app.dstring("font_scale_small"),
+                on_click=lambda _, k=kind: self.app.step_font_scale(k, -1),
+            ),
+            Column([
+                arabic_text(self.app.ar(step_key), size=11, color=Colors.GREEN_800, bold=True),
+                latin_text(self.app.sec(step_key), size=9, color=Colors.GREY_700),
+            ], spacing=0, tight=True, alignment=MainAxisAlignment.CENTER),
+            IconButton(
+                Icons.ADD, icon_color=Colors.GREEN_700, icon_size=18,
+                disabled=index == len(FONT_SCALES) - 1, tooltip=self.app.dstring("font_scale_xlarge"),
+                on_click=lambda _, k=kind: self.app.step_font_scale(k, 1),
+            ),
+        ], spacing=4, vertical_alignment=CrossAxisAlignment.CENTER)
+
     def _build_lang_choices(self):
         self.lang_choices.controls = [
             self._lang_tile("en", "English"),
@@ -125,10 +536,9 @@ class SettingsView:
 
     def show(self):
         self._build_lang_choices()
-        self.app.app_bar.leading = None
+        self.app.app_bar.leading = self.app.search_button
         self.app._switch_view(self.container)
         self.app.set_nav_index(2)
-        self.app.page.bottom_appbar = None
         self.app.page.update()
 
     def on_language_change(self, lang: str):
@@ -175,6 +585,34 @@ class SettingsView:
         )
         self.app.page.show_dialog(dlg)
 
+    def _logs_db_row(self):
+        """DB status and last sync, repeated inside the log dialog."""
+        status = mongo_sync.status()
+        self.logs_db_status_holder = Container(content=self._db_status_pair(status["code"]))
+        self.logs_db_stamp_holder = Container(content=self._db_last_sync_pair(status["last_sync"]))
+        label = dict(size=10, secondary_size=8, color=Colors.GREY_700, secondary_color=Colors.GREY_700)
+        return Column([
+            Row([
+                Icon(Icons.CLOUD, size=14, color=Colors.GREEN_700),
+                self.app.dtext("db_status", **label),
+                self.logs_db_status_holder,
+            ], spacing=6, vertical_alignment=CrossAxisAlignment.CENTER),
+            Row([
+                self.app.dtext("last_sync", **label),
+                self.logs_db_stamp_holder,
+            ], spacing=6, vertical_alignment=CrossAxisAlignment.CENTER),
+        ], spacing=2, tight=True)
+
+    def _refresh_logs_db(self):
+        status = mongo_sync.status()
+        try:
+            self.logs_db_status_holder.content = self._db_status_pair(status["code"])
+            self.logs_db_stamp_holder.content = self._db_last_sync_pair(status["last_sync"])
+            self.logs_db_status_holder.update()
+            self.logs_db_stamp_holder.update()
+        except (AttributeError, RuntimeError):
+            pass
+
     def show_logs(self, e):
         from app.logger import read_logs, clear_logs, export_logs
         from datetime import datetime
@@ -201,6 +639,13 @@ class SettingsView:
             header_time.value = now_text()
             log_body.update()
             header_time.update()
+            self._refresh_logs_db()
+
+        async def sync_from_logs(e):
+            await self.sync_cloud(e)
+            self._refresh_logs_db()
+            log_body.controls = make_lines()
+            log_body.update()
 
         def clear(e):
             clear_logs()
@@ -248,6 +693,10 @@ class SettingsView:
         ], spacing=8, alignment=MainAxisAlignment.START, vertical_alignment=CrossAxisAlignment.CENTER)
 
         actions = [
+            IconButton(
+                Icons.CLOUD_SYNC, icon_color=Colors.GREEN_700,
+                on_click=sync_from_logs, tooltip=self.app.dstring("sync_now"),
+            ),
             IconButton(Icons.DELETE_OUTLINE, icon_color=Colors.RED_700, on_click=clear),
             IconButton(Icons.SAVE_ALT, icon_color=Colors.GREEN_700, on_click=export),
             IconButton(Icons.COPY, icon_color=Colors.BLUE_700, on_click=copy_clipboard),
@@ -259,7 +708,11 @@ class SettingsView:
 
         dlg = AlertDialog(
             title=header,
-            content=Container(log_body, width=420, height=450),
+            content=Column([
+                self._logs_db_row(),
+                Divider(height=6),
+                Container(log_body, width=self._dialog_width(420), height=420),
+            ], spacing=4, tight=True),
             actions=[Row(actions, spacing=4, alignment=MainAxisAlignment.END)],
             actions_padding=Padding(12, 8, 12, 8),
         )

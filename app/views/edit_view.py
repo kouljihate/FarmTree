@@ -3,16 +3,16 @@ import tempfile
 
 import flet as ft
 from flet import (
-    Container, Text, Row, Column, ListView, Card, TextField, Dropdown,
-    DropdownOption, Button, FilledButton, OutlinedButton, IconButton, Icon, Icons,
-    GridView, Image, Colors, Padding, Margin, BorderRadius, FontWeight,
-    InputBorder, TextStyle, Divider, alignment, BoxFit,
+    Container, Row, Column, ListView, Card, TextField, Dropdown,
+    DropdownOption, FilledButton, OutlinedButton, Icons, Image,
+    Colors, Padding, Margin, BorderRadius,
+    InputBorder, TextStyle, Divider, BoxFit,
     CrossAxisAlignment, MainAxisAlignment,
 )
 from app.config import TREE_KINDS, TREE_VARIETIES, STATUS_LOOKUP
 from app.database import update_tree, add_visit, photo_to_base64
 from app.views.components import (
-    build_visit_card, text_pair, latin_text, localized_kind, localized_status,
+    build_visit_card, text_pair, localized_kind, localized_status,
     LATIN_FONT,
 )
 
@@ -21,6 +21,7 @@ class TreeEditView:
     def __init__(self, app):
         self.app = app
         self.new_photos = []
+        self.from_detail = False
 
     def t(self, key: str) -> str:
         return self.app.t(key)
@@ -76,6 +77,12 @@ class TreeEditView:
             text_style=TextStyle(font_family=LATIN_FONT),
             expand=True,
         )
+        self.edit_land = TextField(
+            label=self.app.dtext("lands", size=10, secondary_size=8),
+            border=InputBorder.OUTLINE,
+            text_style=TextStyle(font_family=LATIN_FONT),
+            expand=True,
+        )
         self.edit_visits_list = Column(spacing=8)
         self.add_visit_status = Dropdown(
             label=self.app.dtext("visit_status", size=10, secondary_size=8),
@@ -91,7 +98,9 @@ class TreeEditView:
             max_lines=4,
             text_style=TextStyle(font_family=LATIN_FONT),
         )
-        self.add_visit_photos_grid = GridView(expand=False, max_extent=100, child_aspect_ratio=1, spacing=8, run_spacing=8)
+        # A wrapping Row instead of a GridView: a scrollable grid inside the
+        # page ListView would be given unbounded height by Flutter.
+        self.add_visit_photos_grid = Row(spacing=8, run_spacing=8, wrap=True)
         self.add_visit_photo_btn = OutlinedButton(
             content=self.app.btn_label("add_photos", color=Colors.GREEN_700, size=12),
             icon=Icons.PHOTO_CAMERA,
@@ -127,6 +136,7 @@ class TreeEditView:
                                     Divider(height=12),
                                     self.edit_tree_code,
                                     Row([self.edit_kind, self.edit_variety], spacing=10),
+                                    self.edit_land,
                                 ], spacing=12),
                                 padding=Padding(16, 12, 16, 12),
                             ),
@@ -152,18 +162,29 @@ class TreeEditView:
             visible=False,
         )
 
-    def show(self, tree: dict):
+    def show(self, tree: dict, from_detail: bool = False):
         self.app.current_tree_id = tree["id"]
         self.app.current_tree_data = tree
+        self.from_detail = from_detail
+        self.app.back_btn.on_click = self.go_back
+        self.app.app_bar.leading = self.app.back_btn
         self.populate_form(tree)
         self.app._switch_view(self.container)
-        self.app.page.bottom_appbar = None
+        self.app.set_nav_index(0)
         self.app.page.update()
+
+    def go_back(self, e=None):
+        """Return to where the edit screen was opened from."""
+        if self.from_detail and self.app.current_tree_data:
+            self.app.detail_view.show_tree_detail(self.app.current_tree_data)
+        else:
+            self.app.list_view.show()
 
     def populate_form(self, tree: dict):
         self.edit_tree_code.value = tree.get("tree_code", "")
         self.edit_kind.value = tree.get("kind", "")
         self.edit_variety.value = tree.get("variety", "")
+        self.edit_land.value = tree.get("land", "")
 
         self.edit_visits_list.controls.clear()
         visits = tree.get("visits", [])
@@ -197,6 +218,7 @@ class TreeEditView:
         tree_code = (self.edit_tree_code.value or "").strip()
         kind = self.edit_kind.value
         variety = (self.edit_variety.value or "").strip()
+        land = (self.edit_land.value or "").strip()
 
         latitude = self.app.current_tree_data.get("latitude", "") if self.app.current_tree_data else ""
         longitude = self.app.current_tree_data.get("longitude", "") if self.app.current_tree_data else ""
@@ -209,7 +231,7 @@ class TreeEditView:
             return
 
         try:
-            update_tree(self.app.current_tree_id, tree_code, kind, variety, latitude, longitude)
+            update_tree(self.app.current_tree_id, tree_code, kind, variety, latitude, longitude, land=land)
             status = self.add_visit_status.value
             notes = (self.add_visit_notes.value or "").strip()
             if not status and self.new_photos:
@@ -218,6 +240,10 @@ class TreeEditView:
             if status:
                 add_visit(self.app.current_tree_id, status, notes, self.new_photos or None)
             self.app.show_key_snack("tree_updated", Colors.GREEN)
+            # Push the edited tree with its new visits to the cloud project.
+            request_sync = getattr(self.app, "request_sync", None)
+            if request_sync is not None:
+                request_sync()
         except Exception as ex:
             self.app.logger.error("Failed to update tree %s: %s", self.app.current_tree_id, ex, exc_info=True)
             self.app.show_key_snack("error_updating", Colors.RED)
@@ -256,7 +282,7 @@ class TreeEditView:
             self.new_photos.append(photo_b64)
             self.add_visit_photos_grid.controls.append(
                 Container(
-                    content=Image(src_base64=photo_b64, fit=BoxFit.COVER, border_radius=BorderRadius(8, 8, 8, 8)),
+                    content=Image(src=photo_b64, fit=BoxFit.COVER, border_radius=BorderRadius(8, 8, 8, 8)),
                     width=80, height=80, border_radius=BorderRadius(8, 8, 8, 8), clip_behavior=ft.ClipBehavior.HARD_EDGE,
                 )
             )

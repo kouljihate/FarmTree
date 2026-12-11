@@ -15,9 +15,20 @@ def get_logger() -> logging.Logger:
     return _logger
 
 
-def _setup_logging(level: int = logging.DEBUG) -> logging.Logger:
+def _default_level() -> int:
+    """INFO in a normal run; DEBUG only when FARMTREE_DEBUG is set.
+
+    The shipped build used to log at DEBUG unconditionally, which fills the log
+    file with per-operation detail about the user's trees.
+    """
+    return logging.DEBUG if os.environ.get("FARMTREE_DEBUG") else logging.INFO
+
+
+def _setup_logging(level: int | None = None) -> logging.Logger:
     global _logger
     os.makedirs(LOG_DIR, exist_ok=True)
+    if level is None:
+        level = _default_level()
 
     _logger = logging.getLogger("farmtree")
     _logger.setLevel(level)
@@ -61,6 +72,15 @@ def clear_logs() -> None:
                     handler.doRollover()
                 except Exception:
                     pass
+    except Exception:
+        pass
+
+
+def log_click(action: str, details: str = "") -> None:
+    """Record a user click/interaction in the local log."""
+    try:
+        logger = get_logger()
+        logger.info("CLICK action=%s details=%s", action, details)
     except Exception:
         pass
 

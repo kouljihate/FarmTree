@@ -1,7 +1,7 @@
 import flet as ft
 from flet import (
-    Card, Container, Text, Image, Row, Column, ListView, Icon, Icons,
-    Colors, Padding, BorderRadius, FontWeight, MainAxisAlignment,
+    Card, Container, Text, Image, Row, Column, Icon, Icons,
+    Colors, Padding, BorderRadius, MainAxisAlignment,
     CrossAxisAlignment, BoxFit,
 )
 from app.config import STATUS_LOOKUP
@@ -11,6 +11,44 @@ AR_BOLD_FONT = "VIP-Rawy-Bold"
 LATIN_FONT = "Comfortaa"
 LATIN_BOLD_FONT = "Comfortaa-Bold"
 LATIN_LIGHT_FONT = "Comfortaa-Light"
+
+# Live font size multipliers, set from Settings (app/settings.py persists them).
+# Every text helper below applies them, so one step change resizes the whole app.
+_AR_SCALE = 1.0
+_SEC_SCALE = 1.0
+
+
+def set_font_scales(ar: float = None, sec: float = None) -> None:
+    """Set the Arabic / second-language font size multipliers (1.0 = design size)."""
+    global _AR_SCALE, _SEC_SCALE
+    if ar is not None:
+        _AR_SCALE = max(0.5, min(2.0, float(ar)))
+    if sec is not None:
+        _SEC_SCALE = max(0.5, min(2.0, float(sec)))
+
+
+def get_font_scales() -> tuple:
+    return _AR_SCALE, _SEC_SCALE
+
+
+def _scale(size: float, scale: float) -> int:
+    return max(8, int(round(size * scale)))
+
+
+# Arabic-Indic (٠-٩) and Extended Arabic-Indic (۰-۹) digits. An Arabic keyboard
+# types these where a record expects ASCII, and a code like S1Z2R3T4 has to read
+# the same in Arabic as in English, so values are normalised for display.
+_ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
+_EXTENDED_ARABIC_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
+_DIGIT_MAP = {ord(ch): str(i) for i, ch in enumerate(_ARABIC_DIGITS)}
+_DIGIT_MAP.update({ord(ch): str(i) for i, ch in enumerate(_EXTENDED_ARABIC_DIGITS)})
+
+
+def latin_digits(text: str) -> str:
+    """Return `text` with every Arabic-Indic digit replaced by its ASCII digit."""
+    if not text:
+        return text
+    return str(text).translate(_DIGIT_MAP)
 
 KIND_LABELS = {
     "Cherry": {"ar": "كرز", "fr": "Cerise"},
@@ -56,10 +94,32 @@ def localized_status(status: str, lang: str) -> str:
     return status
 
 
+def photo_image(photo: str, **kwargs) -> Image | None:
+    """Build an Image for a stored photo, or None when it cannot be shown.
+
+    Flet 0.86.5 takes a base64 string (or a URL) directly in ``src``; there is
+    no ``src_base64`` property any more. Legacy filesystem paths cannot be
+    resolved on the device that saved them, so they are skipped instead of
+    rendering a broken image icon.
+    """
+    if not photo:
+        return None
+    if photo.startswith(("data:", "http://", "https://")):
+        return Image(src=photo, **kwargs)
+    looks_like_path = (
+        "\\" in photo
+        or (len(photo) > 2 and photo[1] == ":")
+        or photo.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif"))
+    )
+    if looks_like_path:
+        return None
+    return Image(src=photo, **kwargs)
+
+
 def arabic_text(text: str, size: int = 14, color=None, bold: bool = False, **kwargs) -> Text:
     return Text(
         text,
-        size=size,
+        size=_scale(size, _AR_SCALE),
         color=color,
         font_family=AR_BOLD_FONT if bold else AR_FONT,
         **kwargs,
@@ -69,7 +129,7 @@ def arabic_text(text: str, size: int = 14, color=None, bold: bool = False, **kwa
 def latin_text(text: str, size: int = 14, color=None, bold: bool = False, **kwargs) -> Text:
     return Text(
         text,
-        size=size,
+        size=_scale(size, _SEC_SCALE),
         color=color,
         font_family=LATIN_BOLD_FONT if bold else LATIN_FONT,
         **kwargs,
@@ -109,12 +169,30 @@ TRANSLATIONS = {
     "en": {
         "app_title": "Farm Tree Manager",
         "tagline": "Managing your orchards with care",
+        "login": "Login",
+        "logout": "Logout",
+        "register": "Register",
+        "username": "Username",
+        "password": "Password",
+        "lands": "Lands / Projects",
+        "role": "Role",
+        "worker": "Worker",
+        "admin": "Admin",
+        "login_subtitle": "Sign in to access your trees",
+        "credentials_required": "Username and password are required",
+        "account_created": "Account created",
+        "user_exists": "Username already exists",
+        "login_failed": "Invalid username or password",
+        "welcome": "Welcome",
+        "lands_filter": "Your lands",
         "nav_trees": "Trees",
         "nav_add": "Add",
         "nav_settings": "Settings",
         "search_hint": "Search trees... (use | for AND)",
         "search": "Search",
         "refresh": "Refresh",
+        "online": "Online",
+        "offline": "Offline",
         "statistics": "Statistics",
         "add_new_tree": "Add New Tree",
         "tree_details": "Tree Details",
@@ -150,6 +228,7 @@ TRANSLATIONS = {
         "new_visit": "New Visit",
         "delete": "Delete",
         "cancel": "Cancel",
+        "save": "Save",
         "close": "Close",
         "yes": "Yes",
         "no": "No",
@@ -161,11 +240,71 @@ TRANSLATIONS = {
         "about_subtitle": "Farm Tree Manager v",
         "view_logs": "View Logs",
         "view_logs_subtitle": "Check app logs for troubleshooting",
+        "database": "Database",
+        "database_sub": "Cloud sync with MongoDB",
+        "db_status": "Database status",
+        "db_not_configured": "No cloud database configured",
+        "db_driver_missing": "Sync driver missing on this device",
+        "db_ready": "Ready to sync",
+        "db_ok": "Connected to cloud",
+        "db_error": "Cloud unreachable",
+        "db_server": "Server",
+        "last_sync": "Last sync",
+        "never": "Never",
+        "sync_now": "Sync now",
+        "sync_done": "Sync complete",
+        "sync_failed": "Sync failed",
+        "sync_busy": "A sync is already running",
+        "sync_partial": "Some records could not be synced",
+        "nav_sync": "Sync",
+        "project": "Project",
+        "projects": "Projects",
+        "project_select": "Select a project",
+        "project_none": "No project found in the cloud",
+        "project_offline": "Could not read the project list. Check the network.",
+        "project_saved": "Project saved",
+        "projects_refresh": "Refresh projects",
+        "sync_title": "Synchronisation",
+        "sync_sub": "Copy the local trees and visits to the selected project",
+        "sync_project": "Cloud project",
+        "sync_no_project": "Select a project to sync with",
+        "sync_local_trees": "Trees on this device",
+        "sync_local_visits": "Visits on this device",
+        "sync_pushed": "Sent",
+        "sync_pulled": "Received",
+        "sync_batches": "Batches",
+        "sync_visits": "Visits copied",
+        "sync_auto_note": "The app syncs by itself when the network is ready.",
+        "db_connection": "Connection string",
+        "db_connection_sub": "Stored on this device only, never in the app package",
+        "db_connection_hint": "Paste the MongoDB connection string",
+        "db_saved": "Connection string saved",
+        "db_cleared": "Connection string removed",
+        "db_invalid": "That is not a MongoDB connection string",
         "language": "Language",
         "language_subtitle": "Arabic on top, second language below",
         "secondary_language": "Second Language",
         "secondary_language_sub": "English or French",
         "bilingual_note": "Arabic stays on top in every label",
+        "font_size": "Font Size",
+        "font_size_sub": "Arabic and the second language, separately",
+        "arabic_font_size": "Arabic font size",
+        "sec_font_size": "Second language font size",
+        "font_scale_small": "Small",
+        "font_scale_normal": "Normal",
+        "font_scale_large": "Large",
+        "font_scale_xlarge": "Extra large",
+        "backup": "Backup",
+        "backup_sub": "Keep a copy of your trees in a file",
+        "backup_action": "Back up",
+        "restore_action": "Restore",
+        "restore_title": "Restore data",
+        "restore_confirm": "Replace the trees on this device with the backup?",
+        "backup_done": "Backup saved",
+        "backup_failed": "Backup failed",
+        "restore_done": "Data restored",
+        "restore_failed": "Restore failed",
+        "file_picker_unavailable": "File picker not available",
         "english": "English",
         "french": "French",
         "total_trees": "Total Trees: ",
@@ -270,12 +409,30 @@ TRANSLATIONS = {
     "ar": {
         "app_title": "مدير أشجار المزرعة",
         "tagline": "ندير بساتينك بعناية",
+        "login": "تسجيل الدخول",
+        "logout": "تسجيل الخروج",
+        "register": "تسجيل",
+        "username": "اسم المستخدم",
+        "password": "كلمة المرور",
+        "lands": "الأراضي / المشاريع",
+        "role": "الدور",
+        "worker": "عامل",
+        "admin": "مدير",
+        "login_subtitle": "سجّل الدخول للوصول إلى أشجارك",
+        "credentials_required": "اسم المستخدم وكلمة المرور مطلوبان",
+        "account_created": "تم إنشاء الحساب",
+        "user_exists": "اسم المستخدم موجود بالفعل",
+        "login_failed": "اسم المستخدم أو كلمة المرور غير صحيحة",
+        "welcome": "مرحباً",
+        "lands_filter": "أراضيك",
         "nav_trees": "الأشجار",
         "nav_add": "إضافة",
         "nav_settings": "الإعدادات",
         "search_hint": "بحث في الأشجار... (استخدم | لـ و)",
         "search": "بحث",
         "refresh": "تحديث",
+        "online": "متصل",
+        "offline": "غير متصل",
         "statistics": "الإحصائيات",
         "add_new_tree": "إضافة شجرة جديدة",
         "tree_details": "تفاصيل الشجرة",
@@ -311,6 +468,7 @@ TRANSLATIONS = {
         "new_visit": "زيارة جديدة",
         "delete": "حذف",
         "cancel": "إلغاء",
+        "save": "حفظ",
         "close": "إغلاق",
         "yes": "نعم",
         "no": "لا",
@@ -322,11 +480,71 @@ TRANSLATIONS = {
         "about_subtitle": "مدير أشجار المزرعة v",
         "view_logs": "عرض السجلات",
         "view_logs_subtitle": "تحقق من سجلات التطبيق لحل المشكلات",
+        "database": "قاعدة البيانات",
+        "database_sub": "مزامنة سحابية مع MongoDB",
+        "db_status": "حالة قاعدة البيانات",
+        "db_not_configured": "لا توجد قاعدة بيانات سحابية مُعدّة",
+        "db_driver_missing": "مكتبة المزامنة غير متوفرة على هذا الجهاز",
+        "db_ready": "جاهزة للمزامنة",
+        "db_ok": "متصلة بالسحابة",
+        "db_error": "تعذر الوصول إلى السحابة",
+        "db_server": "الخادم",
+        "last_sync": "آخر مزامنة",
+        "never": "أبداً",
+        "sync_now": "مزامنة الآن",
+        "sync_done": "تمت المزامنة",
+        "sync_failed": "فشلت المزامنة",
+        "sync_busy": "هناك مزامنة قيد التنفيذ",
+        "sync_partial": "تعذرت مزامنة بعض السجلات",
+        "nav_sync": "المزامنة",
+        "project": "المشروع",
+        "projects": "المشاريع",
+        "project_select": "اختر مشروعاً",
+        "project_none": "لا يوجد مشروع في السحابة",
+        "project_offline": "تعذر قراءة قائمة المشاريع. تحقق من الشبكة.",
+        "project_saved": "تم حفظ المشروع",
+        "projects_refresh": "تحديث المشاريع",
+        "sync_title": "المزامنة",
+        "sync_sub": "نسخ الأشجار والزيارات المحلية إلى المشروع المحدد",
+        "sync_project": "مشروع السحابة",
+        "sync_no_project": "اختر مشروعاً للمزامنة معه",
+        "sync_local_trees": "الأشجار على هذا الجهاز",
+        "sync_local_visits": "الزيارات على هذا الجهاز",
+        "sync_pushed": "أُرسل",
+        "sync_pulled": "استُلم",
+        "sync_batches": "الدفعات",
+        "sync_visits": "زيارات نُسخت",
+        "sync_auto_note": "يتزامن التطبيق تلقائياً عندما تكون الشبكة جاهزة.",
+        "db_connection": "سلسلة الاتصال",
+        "db_connection_sub": "تُحفظ على هذا الجهاز فقط، ولا تُضمَّن في التطبيق",
+        "db_connection_hint": "الصق سلسلة اتصال MongoDB",
+        "db_saved": "تم حفظ سلسلة الاتصال",
+        "db_cleared": "تم حذف سلسلة الاتصال",
+        "db_invalid": "هذه ليست سلسلة اتصال MongoDB",
         "language": "اللغة",
         "language_subtitle": "العربية أعلى، واللغة الثانية أسفل",
         "secondary_language": "اللغة الثانية",
         "secondary_language_sub": "الإنجليزية أو الفرنسية",
         "bilingual_note": "تبقى العربية أعلى في كل التسميات",
+        "font_size": "حجم الخط",
+        "font_size_sub": "العربية واللغة الثانية كلاً على حدة",
+        "arabic_font_size": "حجم الخط العربي",
+        "sec_font_size": "حجم خط اللغة الثانية",
+        "font_scale_small": "صغير",
+        "font_scale_normal": "عادي",
+        "font_scale_large": "كبير",
+        "font_scale_xlarge": "كبير جداً",
+        "backup": "النسخ الاحتياطي",
+        "backup_sub": "احفظ نسخة من أشجارك في ملف",
+        "backup_action": "نسخ",
+        "restore_action": "استعادة",
+        "restore_title": "استعادة البيانات",
+        "restore_confirm": "هل تريد استبدال أشجار هذا الجهاز بالنسخة الاحتياطية؟",
+        "backup_done": "تم حفظ النسخة الاحتياطية",
+        "backup_failed": "فشل النسخ الاحتياطي",
+        "restore_done": "تمت استعادة البيانات",
+        "restore_failed": "فشلت الاستعادة",
+        "file_picker_unavailable": "منتقي الملفات غير متاح",
         "english": "الإنجليزية",
         "french": "الفرنسية",
         "total_trees": "إجمالي الأشجار: ",
@@ -431,12 +649,30 @@ TRANSLATIONS = {
     "fr": {
         "app_title": "Gestionnaire d'arbres fruitiers",
         "tagline": "Gérer vos vergers avec soin",
+        "login": "Connexion",
+        "logout": "Déconnexion",
+        "register": "Inscription",
+        "username": "Nom d'utilisateur",
+        "password": "Mot de passe",
+        "lands": "Terres / Projets",
+        "role": "Rôle",
+        "worker": "Ouvrier",
+        "admin": "Administrateur",
+        "login_subtitle": "Connectez-vous pour accéder à vos arbres",
+        "credentials_required": "Nom d'utilisateur et mot de passe requis",
+        "account_created": "Compte créé",
+        "user_exists": "Nom d'utilisateur déjà existant",
+        "login_failed": "Nom d'utilisateur ou mot de passe invalide",
+        "welcome": "Bienvenue",
+        "lands_filter": "Vos terres",
         "nav_trees": "Arbres",
         "nav_add": "Ajouter",
         "nav_settings": "Réglages",
         "search_hint": "Rechercher des arbres… (utilisez | pour ET)",
         "search": "Rechercher",
         "refresh": "Actualiser",
+        "online": "En ligne",
+        "offline": "Hors ligne",
         "statistics": "Statistiques",
         "add_new_tree": "Ajouter un arbre",
         "tree_details": "Détails de l'arbre",
@@ -472,6 +708,7 @@ TRANSLATIONS = {
         "new_visit": "Nouvelle visite",
         "delete": "Supprimer",
         "cancel": "Annuler",
+        "save": "Enregistrer",
         "close": "Fermer",
         "yes": "Oui",
         "no": "Non",
@@ -483,11 +720,71 @@ TRANSLATIONS = {
         "about_subtitle": "Gestionnaire d'arbres fruitiers v",
         "view_logs": "Voir les journaux",
         "view_logs_subtitle": "Consultez les journaux pour le dépannage",
+        "database": "Base de données",
+        "database_sub": "Synchronisation cloud avec MongoDB",
+        "db_status": "État de la base de données",
+        "db_not_configured": "Aucune base cloud configurée",
+        "db_driver_missing": "Pilote de synchronisation absent de cet appareil",
+        "db_ready": "Prête à synchroniser",
+        "db_ok": "Connectée au cloud",
+        "db_error": "Cloud inaccessible",
+        "db_server": "Serveur",
+        "last_sync": "Dernière synchro",
+        "never": "Jamais",
+        "sync_now": "Synchroniser",
+        "sync_done": "Synchronisation terminée",
+        "sync_failed": "Échec de la synchronisation",
+        "sync_busy": "Une synchronisation est déjà en cours",
+        "sync_partial": "Certains enregistrements n'ont pas pu être synchronisés",
+        "nav_sync": "Synchro",
+        "project": "Projet",
+        "projects": "Projets",
+        "project_select": "Choisir un projet",
+        "project_none": "Aucun projet trouvé dans le cloud",
+        "project_offline": "Impossible de lire la liste des projets. Vérifiez le réseau.",
+        "project_saved": "Projet enregistré",
+        "projects_refresh": "Actualiser les projets",
+        "sync_title": "Synchronisation",
+        "sync_sub": "Copier les arbres et visites locaux vers le projet choisi",
+        "sync_project": "Projet cloud",
+        "sync_no_project": "Choisissez un projet à synchroniser",
+        "sync_local_trees": "Arbres sur cet appareil",
+        "sync_local_visits": "Visites sur cet appareil",
+        "sync_pushed": "Envoyés",
+        "sync_pulled": "Reçus",
+        "sync_batches": "Lots",
+        "sync_visits": "Visites copiées",
+        "sync_auto_note": "L'application se synchronise seule quand le réseau est prêt.",
+        "db_connection": "Chaîne de connexion",
+        "db_connection_sub": "Stockée uniquement sur cet appareil",
+        "db_connection_hint": "Collez la chaîne de connexion MongoDB",
+        "db_saved": "Chaîne de connexion enregistrée",
+        "db_cleared": "Chaîne de connexion supprimée",
+        "db_invalid": "Ce n'est pas une chaîne de connexion MongoDB",
         "language": "Langue",
         "language_subtitle": "L'arabe en haut, la deuxième langue en bas",
         "secondary_language": "Deuxième langue",
         "secondary_language_sub": "Anglais ou français",
         "bilingual_note": "L'arabe reste en haut dans chaque libellé",
+        "font_size": "Taille de police",
+        "font_size_sub": "L'arabe et la deuxième langue, séparément",
+        "arabic_font_size": "Taille de la police arabe",
+        "sec_font_size": "Taille de la deuxième langue",
+        "font_scale_small": "Petite",
+        "font_scale_normal": "Normale",
+        "font_scale_large": "Grande",
+        "font_scale_xlarge": "Très grande",
+        "backup": "Sauvegarde",
+        "backup_sub": "Gardez une copie de vos arbres dans un fichier",
+        "backup_action": "Sauvegarder",
+        "restore_action": "Restaurer",
+        "restore_title": "Restaurer les données",
+        "restore_confirm": "Remplacer les arbres de cet appareil par la sauvegarde ?",
+        "backup_done": "Sauvegarde enregistrée",
+        "backup_failed": "Échec de la sauvegarde",
+        "restore_done": "Données restaurées",
+        "restore_failed": "Échec de la restauration",
+        "file_picker_unavailable": "Sélecteur de fichiers indisponible",
         "english": "Anglais",
         "french": "Français",
         "total_trees": "Total des arbres : ",
@@ -599,19 +896,26 @@ def build_visit_card(app, visit: dict, photo_size: int = 50) -> Card:
     audio_b64 = visit.get("audio", "")
     notes = (visit.get("notes") or "").strip()
 
-    def _photo_src(p):
-        if not p:
-            return ""
-        if p.startswith("data:") or p.startswith("http") or p.startswith("/"):
-            return p
-        return f"data:image/jpeg;base64,{p}"
-
-    photo_chips = [
-        Container(
-            content=Image(src=_photo_src(p), fit=BoxFit.COVER, width=photo_size, height=photo_size, border_radius=BorderRadius(6, 6, 6, 6)),
-            width=photo_size, height=photo_size, border_radius=BorderRadius(6, 6, 6, 6), clip_behavior=ft.ClipBehavior.HARD_EDGE,
-        ) for p in photos
-    ]
+    photo_chips = []
+    for p in photos:
+        thumb = photo_image(
+            p,
+            fit=BoxFit.COVER,
+            width=photo_size,
+            height=photo_size,
+            border_radius=BorderRadius(6, 6, 6, 6),
+        )
+        if thumb is None:
+            continue
+        photo_chips.append(
+            Container(
+                content=thumb,
+                width=photo_size,
+                height=photo_size,
+                border_radius=BorderRadius(6, 6, 6, 6),
+                clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            )
+        )
 
     audio_row = Container()
     if audio_b64:

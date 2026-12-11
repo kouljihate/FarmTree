@@ -39,7 +39,7 @@ _version_file = PROJECT_ROOT / "version.py"
 _ns = {}
 exec(_version_file.read_text(), _ns)
 APP_VERSION = _ns["version"]
-BUILD_NUMBER = 59
+BUILD_NUMBER = 68
 
 
 def _keystore_setting(name: str, default: str = "") -> str:
@@ -128,8 +128,18 @@ build_cmd = [
     "--split-per-abi",
     "--cleanup-app",
     "--no-rich-output",
-    "--permissions", "camera", "photo_library", "location", "microphone",
-    "--android-permissions", "android.permission.ACCESS_BACKGROUND_LOCATION=true"
+    # Foreground camera, gallery reads and foreground location only: recording was
+    # removed, so microphone and background location are not requested.
+    "--permissions", "camera", "photo_library", "location",
+    # ...but two of them still arrived in the merged manifest, so remove them here:
+    #   * ACCESS_BACKGROUND_LOCATION - flet's "location" group adds it, the app only
+    #     ever reads a foreground fix.
+    #   * RECORD_AUDIO - added by the camera_android_camerax plugin manifest although
+    #     captures are stills only (enable_audio=False).
+    # Google Play reviews both, so they must not be requested.
+    "--android-permissions",
+    "android.permission.ACCESS_BACKGROUND_LOCATION=false",
+    "android.permission.RECORD_AUDIO=false",
 ]
 
 print(f"\nBuilding APK for Android 15...")

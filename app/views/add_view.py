@@ -1,28 +1,28 @@
 import os
-import shutil
 import asyncio
 import tempfile
-from datetime import datetime
 
 import flet as ft
 from flet import (
-    Container, Text, Row, Column, ListView, Card, TextField, Dropdown,
-    DropdownOption, Button, FilledButton, IconButton, Icon, Icons, Image,
-    Colors, Padding, Margin, BorderRadius, FontWeight, KeyboardType,
+    Container, Row, Column, ListView, Card, TextField, Dropdown,
+    DropdownOption, FilledButton, IconButton, Icon, Icons, Image,
+    Colors, Padding, Margin, BorderRadius, KeyboardType,
     InputBorder, TextStyle, Border, Divider, alignment, BoxFit,
     CrossAxisAlignment, MainAxisAlignment,
 )
 from app.config import TREE_KINDS, TREE_VARIETIES, STATUS_LOOKUP
-from app.database import insert_tree, copy_photo_to_storage, photo_to_base64, PHOTOS_DIR
+from app.database import insert_tree, photo_to_base64
 from app.views.components import (
     text_pair, latin_text, localized_kind, localized_status,
-    LATIN_FONT, LATIN_BOLD_FONT,
+    LATIN_FONT,
 )
 
 
 class TreeAddView:
     def __init__(self, app):
         self.app = app
+        # The captured photo, already encoded so no temp file is kept around.
+        self._captured_photo_b64 = ""
 
     def t(self, key: str) -> str:
         return self.app.t(key)
@@ -157,10 +157,17 @@ class TreeAddView:
             text_style=TextStyle(font_family=LATIN_FONT),
             expand=True,
         )
+        self.add_land = TextField(
+            label=self.app.dtext("lands", size=10, secondary_size=8),
+            border=InputBorder.OUTLINE,
+            text_style=TextStyle(font_family=LATIN_FONT),
+            expand=True,
+        )
 
+        # No fixed width: the photo box follows the card width, so it never
+        # overflows on a narrow phone.
         self.add_photo_img = Image(
             src="",
-            width=320,
             height=240,
             fit=BoxFit.COVER,
             border_radius=BorderRadius(8, 8, 8, 8),
@@ -171,7 +178,6 @@ class TreeAddView:
                 Icon(Icons.CAMERA_ALT, size=64, color=Colors.GREY_400),
                 self.app.dtext("no_photo", size=12, secondary_size=10, color=Colors.GREY_500, secondary_color=Colors.GREY_500, align=ft.TextAlign.CENTER),
             ], horizontal_alignment=CrossAxisAlignment.CENTER, spacing=10),
-            width=320,
             height=240,
             border=Border.all(2, Colors.GREY_300),
             border_radius=BorderRadius(8, 8, 8, 8),
@@ -189,9 +195,12 @@ class TreeAddView:
                 content=Column([
                     self.app.dtext("photo", size=14, secondary_size=11, color=Colors.GREEN_700, secondary_color=Colors.GREEN_700, bold=True),
                     Divider(height=12),
-                    self.add_photo_placeholder,
-                    self.add_photo_img,
-                    self.add_take_photo_btn,
+                    Column(
+                        [self.add_photo_placeholder, self.add_photo_img],
+                        spacing=10,
+                        horizontal_alignment=CrossAxisAlignment.STRETCH,
+                    ),
+                    Row([self.add_take_photo_btn], alignment=MainAxisAlignment.CENTER),
                 ], spacing=10, horizontal_alignment=CrossAxisAlignment.CENTER),
                 padding=Padding(16, 12, 16, 12),
             ),
@@ -210,6 +219,7 @@ class TreeAddView:
                     ], spacing=10),
                     Container(content=self.add_status, expand=True),
                     Container(content=self.add_notes, expand=True),
+                    Container(content=self.add_land, expand=True),
                 ], spacing=12),
                 padding=Padding(16, 12, 16, 12),
             ),
@@ -264,7 +274,6 @@ class TreeAddView:
         self.reset_form()
         self.app._switch_view(self.container)
         self.app.set_nav_index(1)
-        self.app.page.bottom_appbar = None
         self.app.page.update()
 
     def reset_form(self):
@@ -278,7 +287,7 @@ class TreeAddView:
             self.add_variety.options = []
             self.add_status.value = None
             self.add_notes.value = ""
-            self.app.captured_photo_path = None
+            self._captured_photo_b64 = ""
             self.app.captured_gps_lat = ""
             self.app.captured_gps_lon = ""
             self.add_photo_img.visible = False
@@ -324,6 +333,11 @@ class TreeAddView:
         longitude = self.app.captured_gps_lon
         status = self.add_status.value
         notes = (self.add_notes.value or "").strip()
+        land = (self.add_land.value or "").strip()
+        if not land:
+            user = getattr(self.app, "current_user", None)
+            lands = (user or {}).get("lands") or [""]
+            land = lands[0] if lands and lands[0] != "*" else "Land 1"
 
         if not tree_code:
             self.app.show_key_snack("tree_code_required", Colors.RED)
@@ -353,50 +367,47 @@ class TreeAddView:
             self.app.show_key_snack("tree_positive", Colors.RED)
             return
 
-        photo_b64 = None
-        if self.app.captured_photo_path:
-            try:
-                photo_b64 = photo_to_base64(self.app.captured_photo_path)
-            except Exception as ex:
-                self.app.logger.error("Failed to encode photo: %s", ex, exc_info=True)
-                self.app.show_key_snack("error_saving_photo", Colors.RED)
+        photo_b64 = self._captured_photo_b64 or None
 
         try:
-            insert_tree(tree_code, kind, variety, latitude, longitude, status, notes, [photo_b64] if photo_b64 else None)
+            insert_tree(tree_code, kind, variety, latitude, longitude, status, notes, [photo_b64] if photo_b64 else None, land=land)
             self.app.show_key_snack("tree_added_next" if next_mode else "tree_added", Colors.GREEN)
+            # Copy the new tree to the selected cloud project when it is reachable.
+            request_sync = getattr(self.app, "request_sync", None)
+            if request_sync is not None:
+                request_sync()
         except Exception as ex:
             self.app.logger.error("Failed to save tree: %s", ex, exc_info=True)
             self.app.show_key_snack("error_saving", Colors.RED)
             return
 
         if next_mode:
+            # Advance both the tree number field and the derived code: leaving the
+            # field behind made the next save reuse the previous number.
             try:
                 parts = tree_code.replace("S", "").replace("Z", " ").replace("R", " ").replace("T", " ").split()
                 if len(parts) == 4:
                     s, z, r, t = parts
-                    next_t = int(t) + 1
-                    next_code = f"S{s}Z{z}R{r}T{next_t}"
-                    self.add_tree_code.value = next_code
+                    self.add_tree_number.value = str(int(t) + 1)
+                    self.update_tree_code()
             except Exception as ex:
                 self.app.logger.warning("save_new_tree_next auto-increment: %s", ex)
 
             self.add_variety.value = variety
+            self.add_land.value = land
             self.add_status.value = None
             self.add_notes.value = ""
-            self.app.captured_photo_path = None
+            self._captured_photo_b64 = ""
             self.add_photo_img.visible = False
             self.add_photo_placeholder.visible = True
             self.add_take_photo_btn.visible = True
-            self.add_tree_code.update()
-            self.add_variety.update()
-            self.add_status.update()
-            self.add_notes.update()
-            try:
-                self.add_photo_img.update()
-                self.add_photo_placeholder.update()
-                self.add_take_photo_btn.update()
-            except RuntimeError:
-                pass
+            for ctrl in (self.add_tree_number, self.add_tree_code, self.add_variety,
+                         self.add_status, self.add_notes, self.add_photo_img,
+                         self.add_photo_placeholder, self.add_take_photo_btn):
+                try:
+                    ctrl.update()
+                except RuntimeError:
+                    pass
         else:
             self.reset_form()
             self.app.list_view.show()
@@ -427,8 +438,18 @@ class TreeAddView:
             tmp = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
             tmp.write(img_bytes)
             tmp.close()
-            self.app.captured_photo_path = tmp.name
-            self.add_photo_img.src = self.app.captured_photo_path
+            try:
+                photo_b64 = photo_to_base64(tmp.name)
+            finally:
+                try:
+                    os.remove(tmp.name)
+                except OSError:
+                    pass
+            if not photo_b64:
+                self.app.show_key_snack("error_saving_photo", Colors.RED)
+                return
+            self._captured_photo_b64 = photo_b64
+            self.add_photo_img.src = photo_b64
             self.add_photo_img.visible = True
             self.add_photo_placeholder.visible = False
             self.add_photo_img.update()

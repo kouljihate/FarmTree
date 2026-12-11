@@ -7,3 +7,39 @@
 # constant-evaluation error. Overriding here wins over the template pin.
 [tool.flet.flutter.pubspec.dependency_overrides]
 jni = "^1.1.0"
+
+# Files kept out of the packaged Python app (`assets/app.zip` inside the APK).
+#
+# flet only excludes `build` by default, so everything else at the project root
+# is copied in — that shipped the git history, the whole virtualenv and the
+# signing keystore, which made the APK 234 MB (and leaked secrets). Keep this
+# list to things the app never imports at runtime:
+#   * assets/          - REQUIRED (fonts, splash), never exclude
+#   * version.py, app/ - REQUIRED (imported by main.py)
+#   * data/            - created on demand by database.py, settings.py and
+#                        logger.py, so the developer's records/dev logs must not
+#                        be shipped
+# A bare name matches that entry at the app root (same form flet uses for its
+# own "build" default); do not add `*.pyc`, the compiled app bytecode.
+[tool.flet.app]
+exclude = [
+  ".git",
+  "venv",
+  "build",
+  "Tests",
+  "data",
+  "__pycache__",
+  "keystore.jks",
+  "keystore.properties",
+  "githubkeys.txt",
+  "procedure github-python-db in google cloud.txt",
+  "build_log.txt",
+  "web_preview.log",
+  "run_build.bat",
+  "creating_files_folders.bat",
+  "build_apk_android15.py",
+  "generate_icon.py",
+  "AGENTS.md",
+  "PROMPT.md",
+  "README.md",
+]

@@ -6,7 +6,7 @@ from flet import (
 )
 from flet_charts import BarChart, BarChartGroup, BarChartRod, BarChartTooltip, ChartAxis, ChartAxisLabel
 from app.database import get_all_trees, search_trees
-from app.views.components import arabic_text, latin_text, text_pair
+from app.views.components import arabic_text, latin_text
 
 
 class StatsView:
@@ -24,7 +24,7 @@ class StatsView:
 
     def setup(self):
         self.stats_total_block = self._stat_block("total_trees", Colors.GREEN_700)
-        self.stats_searched_block = self._stat_block("searched_trees", Colors.BLUE_700)
+        self.stats_searched_block = self._stat_block("trees_with_visits", Colors.BLUE_700)
         self.stats_heatmap_grid = Column(spacing=2)
         self.stats_heatmap_legend = Row(spacing=0)
         self.stats_heatmap_empty = Container(
@@ -100,7 +100,6 @@ class StatsView:
     def show(self):
         self.app._switch_view(self.container)
         self.app.set_nav_index(0)
-        self.app.page.bottom_appbar = None
         self.app.back_btn.on_click = lambda _: self.app.list_view.show()
         self.app.app_bar.leading = self.app.back_btn
         self.app.page.update()
@@ -115,8 +114,8 @@ class StatsView:
 
     def load_stats(self):
         try:
-            if self.app.search_query or self.app.filter_kind or self.app.filter_status:
-                trees = search_trees(self.app.search_query, self.app.filter_kind, self.app.filter_status)
+            if self.app.search_query:
+                trees = search_trees(self.app.search_query)
             else:
                 trees = get_all_trees()
         except Exception as ex:

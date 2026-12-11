@@ -1,31 +1,46 @@
 import os
 import logging
+import socket
 import flet as ft
 
 from flet import (
     Page, AppBar, IconButton, Icon, Icons, TextField,
-    Colors, Container, Stack, Row, Column, Text, SnackBar, SafeArea,
+    Colors, Container, Stack, Row, Column, SnackBar, SafeArea,
     TextStyle,
-    Padding, FontWeight, CrossAxisAlignment, MainAxisAlignment,
-    PopupMenuItem, BottomSheet, ListView, AlertDialog, TextButton,
+    Padding, CrossAxisAlignment, MainAxisAlignment,
+    PopupMenuItem, BottomSheet, AlertDialog, TextButton,
     ListTile, alignment, ProgressRing, LinearGradient, BorderRadius,
 )
 from app.config import STATUS_LOOKUP
 from app.database import init_db, delete_tree, get_tree, update_tree_status, invalidate_cache
 from app.logger import get_logger
 from app.views.components import (
-    TRANSLATIONS, build_visit_card, text_pair, latin_text, arabic_text,
-    AR_FONT, AR_BOLD_FONT, LATIN_FONT, LATIN_BOLD_FONT,
-    localized_status, localized_kind,
+    TRANSLATIONS, build_visit_card, text_pair, latin_text,
+    LATIN_FONT,
+    localized_status,
+    set_font_scales as apply_font_scales,
 )
-from app.settings import get_secondary_lang, set_secondary_lang
+from app.settings import (
+    FONT_SCALES, get_secondary_lang, set_secondary_lang,
+    get_font_scales as load_font_scales, set_font_scale as persist_font_scale,
+)
 from app.views.list_view import TreeListView
 from app.views.add_view import TreeAddView
 from app.views.edit_view import TreeEditView
 from app.views.detail_view import TreeDetailView
 from app.views.settings_view import SettingsView
 from app.views.stats_view import StatsView
+from app.views.login_view import LoginView
+from app.views.sync_view import SyncView
+from app import auth as auth_mod
+from app import mongo_sync
 import version
+
+
+# Network indicator colours. The app bar is GREEN_700, so "green" here has to be a
+# different, much lighter green — GREEN_600 was near-indistinguishable from the bar.
+ONLINE_COLOR = Colors.LIGHT_GREEN_300
+OFFLINE_COLOR = Colors.RED_300
 
 
 class TreesApp:
@@ -46,16 +61,23 @@ class TreesApp:
             self.page.window.min_height = 600
 
         self.search_query = ""
-        self.filter_kind = None
-        self.filter_status = None
         self.current_tree_id = None
         self.current_tree_data = None
-        self.captured_photo_path = None
         self.captured_gps_lat = ""
         self.captured_gps_lon = ""
         self.secondary_lang = get_secondary_lang()
+        self.font_scales = load_font_scales()
+        self.current_user = None
+        apply_font_scales(*self.font_scales)
         self.version = version.version
         self._gps_task = None
+        self._ui_mounted = False
+        # None until the first probe finishes; the icon starts green (optimistic)
+        # and flips to red as soon as a probe fails.
+        self._net_online = None
+        self._net_task_started = False
+        # Throttles auto-sync so the 15 s connectivity poll does not hammer Atlas.
+        self._last_sync_try = 0.0
 
         self.logger = get_logger()
 
@@ -67,6 +89,9 @@ class TreesApp:
 
     def ar(self, key: str) -> str:
         return TRANSLATIONS["ar"].get(key, key)
+
+    def en(self, key: str) -> str:
+        return TRANSLATIONS["en"].get(key, key)
 
     def sec(self, key: str) -> str:
         return TRANSLATIONS.get(self.secondary_lang, TRANSLATIONS["en"]).get(key, key)
@@ -97,6 +122,8 @@ class TreesApp:
             ("detail", self.detail_view),
             ("settings", self.settings_view),
             ("stats", self.stats_view),
+            ("sync", self.sync_view),
+            ("login", self.login_view),
         ):
             if view.container.visible:
                 return name
@@ -109,6 +136,38 @@ class TreesApp:
         self.secondary_lang = lang
         set_secondary_lang(lang)
         self.apply_language()
+        if previous == "settings":
+            self.settings_view.show()
+        elif previous == "add":
+            self.add_view.show()
+        elif previous == "stats":
+            self.stats_view.show()
+
+    def font_scale_index(self, kind: str) -> int:
+        """Index of the current font size step for "ar" or "sec" (the 2nd language)."""
+        current = self.font_scales[0] if kind == "ar" else self.font_scales[1]
+        return min(range(len(FONT_SCALES)), key=lambda i: abs(FONT_SCALES[i] - current))
+
+    def font_scale_key(self, kind: str) -> str:
+        names = ("font_scale_small", "font_scale_normal", "font_scale_large", "font_scale_xlarge")
+        return names[self.font_scale_index(kind)]
+
+    def step_font_scale(self, kind: str, delta: int):
+        index = self.font_scale_index(kind) + delta
+        if not 0 <= index < len(FONT_SCALES):
+            return
+        self.set_font_scale(kind, FONT_SCALES[index])
+
+    def set_font_scale(self, kind: str, scale: float):
+        """Persist a font size step and rebuild the UI with it applied."""
+        if kind not in ("ar", "sec"):
+            return
+        if not persist_font_scale(kind, scale):
+            return
+        previous = self._visible_view()
+        self.font_scales = load_font_scales()
+        apply_font_scales(*self.font_scales)
+        self._rebuild_all_views()
         if previous == "settings":
             self.settings_view.show()
         elif previous == "add":
@@ -139,6 +198,10 @@ class TreesApp:
 
         self.setup_app_bar()
         self.setup_navigation()
+        self.page.on_resize = self.on_page_resize
+        # Keep the system back gesture inside the app while a sub-screen is open.
+        self.page.views[0].on_confirm_pop = self.on_confirm_pop
+        self.page.on_view_pop = self.on_view_pop
 
         self.geolocator = None
         self.camera = None
@@ -182,12 +245,21 @@ class TreesApp:
             except Exception as ex:
                 self.logger.warning("Clipboard not available: %s", ex)
 
+        try:
+            self.file_picker = ft.FilePicker()
+            self.page.services.append(self.file_picker)
+        except Exception as ex:
+            self.file_picker = None
+            self.logger.warning("File picker not available: %s", ex)
+
         self.list_view = TreeListView(self)
         self.add_view = TreeAddView(self)
         self.edit_view = TreeEditView(self)
         self.detail_view = TreeDetailView(self)
         self.settings_view = SettingsView(self)
         self.stats_view = StatsView(self)
+        self.sync_view = SyncView(self)
+        self.login_view = LoginView(self)
 
         self.list_view.setup()
         self.add_view.setup()
@@ -195,15 +267,17 @@ class TreesApp:
         self.detail_view.setup()
         self.settings_view.setup()
         self.stats_view.setup()
+        self.sync_view.setup()
+        self.login_view.setup()
 
         self.splash_container = Container(
             content=Column([
                 Container(
-                    content=Icon(Icons.PARK, size=80, color=Colors.WHITE),
-                    bgcolor=Colors.GREEN_800,
-                    width=120,
-                    height=120,
-                    border_radius=BorderRadius(60, 60, 60, 60),
+                    content=ft.Image(src="splash_logo.png", width=100, height=100, fit=ft.BoxFit.CONTAIN),
+                    bgcolor=Colors.WHITE,
+                    width=132,
+                    height=132,
+                    border_radius=BorderRadius(66, 66, 66, 66),
                     alignment=alignment.Alignment(0, 0),
                 ),
                 self.dtext(
@@ -239,6 +313,8 @@ class TreesApp:
                     secondary_color=Colors.GREEN_200,
                     align=ft.TextAlign.CENTER,
                 ),
+                Container(height=6),
+                latin_text(f"v{self.version}", size=12, color=Colors.GREEN_100, bold=True, text_align=ft.TextAlign.CENTER),
             ],
                 horizontal_alignment=CrossAxisAlignment.CENTER,
                 alignment=MainAxisAlignment.CENTER,
@@ -261,6 +337,8 @@ class TreesApp:
             self.detail_view.container,
             self.settings_view.container,
             self.stats_view.container,
+            self.sync_view.container,
+            self.login_view.container,
         ], expand=True)
         safe_main = SafeArea(
             content=self.main_container,
@@ -270,9 +348,11 @@ class TreesApp:
             maintain_bottom_view_padding=True,
         )
         self.page.add(safe_main)
+        self._ui_mounted = True
         self.splash_container.visible = True
         for c in (self.list_view.container, self.add_view.container, self.edit_view.container,
-                  self.detail_view.container, self.settings_view.container, self.stats_view.container):
+                  self.detail_view.container, self.settings_view.container, self.stats_view.container,
+                  self.sync_view.container, self.login_view.container):
             c.visible = False
         self.page.update()
 
@@ -280,27 +360,52 @@ class TreesApp:
         async def _hide_splash():
             await asyncio.sleep(2)
             self.splash_container.visible = False
-            self.list_view.container.visible = True
-            self.list_view.show()
+            # Restore a saved session (offline login) before showing the list.
+            username = auth_mod.load_session()
+            if username:
+                user = auth_mod.get_user(username)
+                if user:
+                    self.current_user = user
+                    self.apply_user_filter()
+                    self.list_view.container.visible = True
+                    self.list_view.show()
+                    self.page.update()
+                    # Pull the full cloud copy into the local store on login.
+                    self.page.run_task(self.run_sync)
+                    return
+            self.login_view.container.visible = True
+            self.login_view.show()
             self.page.update()
+
+        if not self._net_task_started:
+            self._net_task_started = True
+            self.page.run_task(self.watch_network)
 
         self.page.run_task(_hide_splash)
 
     def setup_app_bar(self):
+        # The search text follows the second-language font size setting, and the
+        # pill grows with it so a larger step never clips the text.
+        search_size = self._search_text_size()
+        search_height = max(34, search_size + 10)
         self.search_field = TextField(
             hint_text=self.dstring("search_hint"),
-            hint_style=TextStyle(color=Colors.GREY_500, font_family="Comfortaa"),
+            hint_style=TextStyle(color=Colors.GREY_500, font_family="Comfortaa", size=search_size),
             border=None,
-            content_padding=Padding(10, 0, 10, 0),
+            content_padding=Padding(6, 0, 6, 0),
             on_change=self.on_search_change,
             expand=True,
-            text_size=16,
-            text_style=TextStyle(font_family="Comfortaa"),
+            text_size=search_size,
+            text_style=TextStyle(font_family="Comfortaa", size=search_size),
         )
 
         self.search_clear_btn = IconButton(
             icon=Icons.CLOSE,
             icon_color=Colors.GREY_500,
+            icon_size=16,
+            width=24,
+            height=24,
+            padding=Padding(0, 0, 0, 0),
             visible=False,
             on_click=self.clear_search,
             tooltip=self.dstring("search_clear"),
@@ -316,8 +421,8 @@ class TreesApp:
 
         self.tree_count_badge = Container(
             visible=False,
-            padding=Padding(6, 2, 6, 2),
-            border_radius=ft.BorderRadius(10, 10, 10, 10),
+            padding=Padding(5, 1, 5, 1),
+            border_radius=ft.BorderRadius(8, 8, 8, 8),
             bgcolor=Colors.GREEN_700,
         )
 
@@ -326,47 +431,135 @@ class TreesApp:
                 self.search_field,
                 self.tree_count_badge,
                 self.search_clear_btn,
-            ], spacing=8, alignment=MainAxisAlignment.END, vertical_alignment=CrossAxisAlignment.CENTER),
-            width=280,
-            height=40,
-            bgcolor=Colors.WHITE,
-            margin=ft.Margin(0, 0, 4, 0),
-            border_radius=ft.BorderRadius(20, 20, 20, 20),
-            padding=Padding(8, 0, 8, 0),
+            ], spacing=2, alignment=MainAxisAlignment.END, vertical_alignment=CrossAxisAlignment.CENTER),
+            width=self._search_pill_width(),
+            height=search_height,
+            bgcolor=Colors.GREY_100,
+            border_radius=ft.BorderRadius(search_height // 2, search_height // 2, search_height // 2, search_height // 2),
+            padding=Padding(6, 0, 6, 0),
+        )
+
+        # Search box sits in the middle of the toolbar: the equal spacers make the
+        # pill centred between the leading search button and the trailing actions.
+        self.search_title = Row(
+            [
+                Container(expand=1),
+                self.search_input_container,
+                Container(expand=1),
+            ],
+            spacing=0,
+            alignment=MainAxisAlignment.CENTER,
+            vertical_alignment=CrossAxisAlignment.CENTER,
         )
 
         self.back_btn = IconButton(icon=Icons.ARROW_BACK, icon_color=Colors.WHITE, icon_size=32, tooltip=self.dstring("back"))
+        # Network status sits right after the search button, drawn straight on the
+        # GREEN_700 toolbar: ONLINE_COLOR is a much lighter green so it never reads
+        # as part of the bar itself, and OFFLINE_COLOR is a light red for the same
+        # reason (both carry far more contrast on GREEN_700 than GREEN_600/RED did).
+        _online = self._net_online is not False
+        self.network_icon = Icon(
+            Icons.WIFI if _online else Icons.WIFI_OFF,
+            size=22,
+            color=ONLINE_COLOR if _online else OFFLINE_COLOR,
+            semantics_label=self.dstring("online" if _online else "offline"),
+        )
+        self.network_status = Container(
+            content=self.network_icon,
+            width=28,
+            height=28,
+            alignment=alignment.Alignment(0, 0),
+            tooltip=self.dstring("online" if _online else "offline"),
+        )
         self.stats_btn = IconButton(icon=Icons.ANALYTICS_OUTLINED, icon_color=Colors.WHITE, icon_size=32, on_click=lambda _: self.stats_view.show(), tooltip=self.dstring("statistics"))
         self.app_bar = AppBar(
-            leading=None,
-            title=None,
+            leading=Row(
+                [self.search_button, self.network_status],
+                spacing=0,
+                tight=True,
+                vertical_alignment=CrossAxisAlignment.CENTER,
+            ),
+            leading_width=84,
+            title=self.search_title,
+            title_spacing=4,
             bgcolor=Colors.GREEN_700,
             actions=[
-                self.search_input_container,
-                self.search_button,
                 self.stats_btn,
-                IconButton(icon=Icons.REFRESH, icon_color=Colors.WHITE, icon_size=32, on_click=lambda _: self.list_view.load_trees(), tooltip=self.dstring("refresh")),
+                IconButton(icon=Icons.REFRESH, icon_color=Colors.WHITE, icon_size=32, on_click=self.on_refresh, tooltip=self.dstring("refresh")),
             ],
             toolbar_height=48,
         )
         self.page.appbar = self.app_bar
 
+    def _search_text_size(self) -> int:
+        """Search text size, following the second-language font size setting."""
+        return max(10, int(round(13 * self.font_scales[1])))
+
+    def _search_pill_width(self, page_width=None) -> int:
+        """Fit the search pill to the toolbar so it stays compact on every phone.
+
+        The toolbar spends ~84 px on the leading slot (search button + network
+        status), ~100 px on the two actions, 8 px on the title spacing and 12 px of
+        slack; the rest is shared by the two equal spacers around the pill, so a pill
+        this wide stays centred with a small gap on either side at any screen width
+        (320 dp phone up to a wide desktop window, where it is capped). The lower
+        bound matches what a 320 dp phone leaves over, so the pill never overflows.
+        """
+        if page_width is None:
+            page_width = getattr(self.page, "width", None)
+        if not isinstance(page_width, (int, float)) or page_width <= 0:
+            page_width = 380
+        return int(max(116, min(240, page_width - 204)))
+
+    def apply_search_pill_width(self, page_width=None):
+        """Re-size the search pill after a rotation or window resize."""
+        container = getattr(self, "search_input_container", None)
+        if container is None:
+            return
+        width = self._search_pill_width(page_width)
+        if container.width == width:
+            return
+        container.width = width
+        # Updating before the UI is mounted in the page raises; the width is
+        # picked up by the first build anyway.
+        if getattr(self, "_ui_mounted", False):
+            try:
+                container.update()
+            except RuntimeError:
+                # Only raised by Flet for a control that is not mounted yet.
+                pass
+
+    def on_page_resize(self, e):
+        self.apply_search_pill_width(getattr(e, "width", None))
+
     NAV_ITEMS = [
         (Icons.LIST_ALT, "nav_trees"),
         (Icons.ADD_CIRCLE, "nav_add"),
         (Icons.SETTINGS, "nav_settings"),
+        (Icons.CLOUD_SYNC, "nav_sync"),
     ]
 
     def setup_navigation(self):
         self.nav_index = getattr(self, "nav_index", 0)
         self.nav_items_row = Row(spacing=0)
+        # Material bottom bars keep their content clear of the phone's own navigation
+        # bar by wrapping it in a safe area while the coloured background still fills
+        # to the screen edge (Flutter's BottomAppBar does exactly this). Without it the
+        # items sit under the system bar, which swallows the taps.
         self.nav_bar = Container(
-            content=Column([
-                ft.Divider(height=1, color=Colors.GREY_200),
-                self.nav_items_row,
-            ], spacing=0, tight=True),
+            content=SafeArea(
+                content=Column([
+                    ft.Divider(height=1, color=Colors.GREY_200),
+                    self.nav_items_row,
+                ], spacing=0, tight=True),
+                avoid_intrusions_top=False,
+                avoid_intrusions_left=False,
+                avoid_intrusions_right=False,
+                avoid_intrusions_bottom=True,
+                maintain_bottom_view_padding=True,
+                minimum_padding=Padding(0, 0, 0, 4),
+            ),
             bgcolor=Colors.WHITE,
-            padding=Padding(0, 0, 0, 4),
         )
         self._render_nav_items()
         self.page.navigation_bar = self.nav_bar
@@ -405,35 +598,200 @@ class TreesApp:
     def set_nav_index(self, idx: int):
         self.nav_index = idx
         self._render_nav_items()
-        self.nav_bar.update()
+        try:
+            self.nav_bar.update()
+        except RuntimeError:
+            # Not mounted yet, or swapped out by a rebuild: the next build draws it.
+            pass
 
     def on_nav_select(self, idx: int):
+        try:
+            from app.logger import log_click
+            log_click("nav_select", str(idx))
+        except Exception:
+            pass
         if idx == 0:
             self.list_view.show()
         elif idx == 1:
             self.add_view.show()
         elif idx == 2:
             self.settings_view.show()
+        elif idx == 3:
+            self.sync_view.show()
         self.set_nav_index(idx)
 
     def _switch_view(self, container):
         for c in (self.list_view.container, self.add_view.container, self.edit_view.container,
-                  self.detail_view.container, self.settings_view.container, self.stats_view.container):
+                  self.detail_view.container, self.settings_view.container, self.stats_view.container,
+                  self.sync_view.container, self.login_view.container):
             c.visible = (c is container)
-        self._remove_old_bottomsheets()
+        self._set_back_guard(container is not self.list_view.container)
         self.main_container.update()
 
-    def _remove_old_bottomsheets(self):
-        if hasattr(self.page.overlay, 'controls'):
-            self.page.overlay.controls = [
-                c for c in self.page.overlay.controls
-                if not isinstance(c, BottomSheet)
-            ]
+    def _set_back_guard(self, guard: bool):
+        """Block the system back gesture only while a sub-screen is open.
+
+        Sub-screens are containers inside one View, so without this the gesture
+        leaves the app instead of returning to the tree list. On the list the
+        guard is off, so back keeps its normal exit behaviour.
+        """
+        views = getattr(self.page, "views", None)
+        if not views:
+            return
+        root = views[0]
+        if root.can_pop == (not guard):
+            return
+        root.can_pop = not guard
+        try:
+            self.page.update()
+        except RuntimeError:
+            pass
+
+    async def on_confirm_pop(self, e=None):
+        """System back on a sub-screen: stay in the app and show the tree list."""
+        views = getattr(self.page, "views", None)
+        try:
+            if views:
+                await views[0].confirm_pop(False)
+        except Exception as ex:
+            self.logger.warning("confirm_pop failed: %s", ex)
+        self.list_view.show()
+
+    def on_view_pop(self, e=None):
+        """Back from the app bar: return to the tree list from a sub-screen."""
+        if self._visible_view() != "list":
+            self.list_view.show()
+
+    def on_refresh(self, e=None):
+        try:
+            from app.logger import log_click
+            log_click("refresh", self._visible_view())
+        except Exception:
+            pass
+        """Refresh the data behind the screen the user is looking at."""
+        if getattr(self, "stats_view", None) is not None and self.stats_view.container.visible:
+            self.stats_view.load_stats()
+        elif getattr(self, "sync_view", None) is not None and self.sync_view.container.visible:
+            self.sync_view.refresh()
         else:
-            self.page.overlay[:] = [
-                c for c in self.page.overlay
-                if not isinstance(c, BottomSheet)
-            ]
+            self.list_view.load_trees()
+
+    def _probe_network(self, timeout: float = 2.0) -> bool:
+        """True when a TCP connection to a public resolver actually succeeds.
+
+        A real connect beats interface flags or DNS: it is what the device can do
+        right now, and it works the same on Android and on the desktop build.
+        """
+        try:
+            socket.create_connection(("1.1.1.1", 53), timeout=timeout).close()
+            return True
+        except OSError:
+            return False
+
+    async def watch_network(self, interval: float = 15.0):
+        """Keep the app-bar network icon in step with real connectivity.
+
+        Runs for the life of the page. The blocking probe goes to a worker thread so
+        the UI never stalls for the 2 s connect timeout.
+        """
+        import asyncio
+
+        while True:
+            try:
+                online = await asyncio.to_thread(self._probe_network)
+            except Exception as ex:
+                self.logger.warning("Network probe failed: %s", ex)
+                online = False
+            self._set_network_state(online)
+            # The probe only drives the icon: a network that blocks 1.1.1.1:53
+            # still reaches Atlas, so the sync must not be gated on it.
+            await self._auto_sync()
+            await asyncio.sleep(interval)
+
+    async def _auto_sync(self, min_interval: float = 300.0):
+        """Push/pull the cloud copy, at most once per `min_interval`.
+
+        Called from `watch_network`, so it rides the 15 s poll but only actually
+        talks to Atlas every `min_interval` seconds — whether or not the probe to
+        1.1.1.1 succeeded. Without a configured connection string it is a no-op.
+        """
+        import time
+
+        if not mongo_sync.is_configured():
+            return
+        if time.monotonic() - self._last_sync_try < min_interval:
+            return
+        await self.run_sync()
+
+    def request_sync(self):
+        """Sync right after a local write when a cloud project is configured."""
+        if not mongo_sync.is_configured():
+            return
+        try:
+            self.page.run_task(self.run_sync)
+        except Exception as ex:
+            self.logger.warning("Could not start the sync: %s", ex)
+
+    async def run_sync(self) -> dict:
+        """Run one cloud sync on a worker thread and refresh what is on screen."""
+        import asyncio
+        import time
+
+        self._last_sync_try = time.monotonic()
+        try:
+            result = await asyncio.to_thread(mongo_sync.sync_now)
+        except Exception as ex:
+            self.logger.warning("Cloud sync crashed: %s", ex)
+            return {"ok": False, "error": str(ex), "pushed": 0, "pulled": 0}
+        if result.get("ok") and (result.get("pushed") or result.get("pulled")):
+            try:
+                invalidate_cache()
+                view = self._visible_view()
+                if view == "list":
+                    self.list_view.load_trees()
+                elif view == "stats":
+                    self.stats_view.load_stats()
+            except (AttributeError, RuntimeError) as ex:
+                # The UI may not be built yet on the first probe; the next screen
+                # load reads the synced data anyway.
+                self.logger.warning("Could not refresh the view after sync: %s", ex)
+        return result
+
+    def _set_network_state(self, online: bool):
+        """Repaint the network icon; safe to call before the bar exists."""
+        changed = online != self._net_online
+        self._net_online = online
+        if not changed:
+            return
+        icon = getattr(self, "network_icon", None)
+        status = getattr(self, "network_status", None)
+        if icon is None or status is None:
+            return
+        label = self.dstring("online" if online else "offline")
+        icon.icon = Icons.WIFI if online else Icons.WIFI_OFF
+        icon.color = ONLINE_COLOR if online else OFFLINE_COLOR
+        icon.semantics_label = label
+        status.tooltip = label
+        try:
+            status.update()
+        except RuntimeError:
+            # Not mounted, or replaced by a rebuild; the next bar is built from
+            # _net_online, so the state is not lost.
+            pass
+
+    def apply_user_filter(self):
+        from app import database as _db
+        user = getattr(self, "current_user", None)
+        lands = None
+        if user:
+            lands = user.get("lands")
+        _db.set_allowed_lands(lands)
+
+    def logout(self):
+        auth_mod.clear_session()
+        self.current_user = None
+        self.apply_user_filter()
+        self.login_view.show()
 
     def apply_language(self):
         self.page.rtl = True
@@ -449,6 +807,8 @@ class TreesApp:
         self.detail_view.setup()
         self.settings_view.setup()
         self.stats_view.setup()
+        self.sync_view.setup()
+        self.login_view.setup()
         self.main_container.controls = [
             self.list_view.container,
             self.add_view.container,
@@ -456,14 +816,15 @@ class TreesApp:
             self.detail_view.container,
             self.settings_view.container,
             self.stats_view.container,
+            self.sync_view.container,
+            self.login_view.container,
         ]
         self.main_container.update()
         self.list_view.show()
 
     def trigger_search(self, e=None):
         if hasattr(self, 'search_field'):
-            import asyncio
-            asyncio.create_task(self.search_field.focus())
+            self.page.run_task(self.search_field.focus)
             self.list_view.current_page = 0
             self.list_view.load_trees()
         else:
@@ -608,14 +969,22 @@ class TreesApp:
 
     def show_status_picker(self, tree: dict):
         def on_status_click(status):
-            update_tree_status(tree["id"], status)
+            try:
+                update_tree_status(tree["id"], status)
+            except Exception as ex:
+                self.logger.error("Failed to update tree %s status: %s", tree.get("id"), ex, exc_info=True)
+                self.page.pop_dialog()
+                self.show_key_snack("error_updating", Colors.RED)
+                return
+            # Close the sheet first: snackbars share the same dialog stack, so a
+            # snackbar shown beforehand would be what pop_dialog() closes.
+            self.page.pop_dialog()
             self.show_snack(
                 f"{self.ar('status_updated')}: {localized_status(status, 'ar')}",
                 f"{self.sec('status_updated')}: {localized_status(status, self.secondary_lang)}",
                 Colors.GREEN,
             )
             self.list_view.load_trees()
-            self.page.pop_dialog()
 
         items = []
         for status, color in STATUS_LOOKUP.items():

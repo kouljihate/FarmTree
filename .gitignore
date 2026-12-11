@@ -7,6 +7,10 @@ venv312/
 data/photos/
 data/trees.json
 data/settings.json
+data/mongo_uri.txt
+data/users.json
+data/session.json
+data/sync_state.json
 build/
 *.log
 .vscode/
@@ -22,3 +26,4 @@ fix_indent.py
 fix_preview.py
 search_bottom.py
 syntax_check.py
+data/project.json

@@ -1,15 +1,15 @@
 import flet as ft
 from flet import (
-    Container, Text, Row, Column, ListView, Card, ListTile, IconButton,
-    Icon, Icons, Colors, Padding, Margin, BorderRadius, FontWeight,
-    CrossAxisAlignment, MainAxisAlignment, ProgressRing, BottomAppBar,
-    Stack, alignment, TextStyle,
+    Container, Row, Column, ListView, Card, ListTile, IconButton,
+    Icon, Icons, Colors, Padding, Margin, BorderRadius, ProgressRing,
+    Divider, Stack, alignment, TextStyle,
+    CrossAxisAlignment, MainAxisAlignment,
 )
 from app.config import STATUS_LOOKUP
 from app.database import get_trees_slice, search_trees, count_trees, invalidate_cache
 from app.views.components import (
     text_pair, latin_text, arabic_text, localized_kind, localized_status,
-    LATIN_FONT, LATIN_BOLD_FONT,
+    photo_image, LATIN_FONT,
 )
 
 
@@ -36,8 +36,18 @@ class TreeListView:
     def _font(self) -> str:
         return LATIN_FONT
 
+    @staticmethod
+    def _safe_update(*controls):
+        """Update controls that may already have been swapped out by a rebuild."""
+        for control in controls:
+            try:
+                control.update()
+            except RuntimeError:
+                # Raised by Flet for a control that is not mounted (yet).
+                pass
+
     def setup(self):
-        self.tree_list = ListView(expand=True, spacing=8, padding=Padding(10, 10, 10, 90))
+        self.tree_list = ListView(expand=True, spacing=8, padding=Padding(10, 10, 10, 10))
         self.loading_indicator = ProgressRing(visible=False, color=Colors.GREEN_700)
         self.empty_state = Container(
             content=Column([
@@ -46,7 +56,6 @@ class TreeListView:
                 self.app.dtext("tap_to_add", size=12, secondary_size=10, color=Colors.GREY_400, secondary_color=Colors.GREY_400, align=ft.TextAlign.CENTER),
             ], horizontal_alignment=CrossAxisAlignment.CENTER, spacing=10),
             alignment=alignment.Alignment(0, 0),
-            expand=True,
             visible=False,
         )
 
@@ -56,7 +65,7 @@ class TreeListView:
                 for key, label_key in self.SORT_OPTIONS.items()
             ],
             value=self.sort_by,
-            width=180,
+            width=170,
             border=ft.InputBorder.OUTLINE,
             text_style=TextStyle(font_family=LATIN_FONT, size=10),
         )
@@ -85,15 +94,18 @@ class TreeListView:
             self.page_label,
             self.sort_dropdown,
             self.next_btn,
-        ], alignment=MainAxisAlignment.CENTER, spacing=6)
+        ], alignment=MainAxisAlignment.CENTER, spacing=6, visible=False)
 
-        self.pagination_bar = BottomAppBar(
-            content=Container(
-                content=self.pagination_controls,
-                bgcolor=Colors.WHITE,
-                padding=Padding(0, 4, 0, 4),
-            ),
+        # The paging/sort bar lives inside the list, not in page.bottom_appbar:
+        # the app owns page.navigation_bar, and a page has a single bottom slot,
+        # so a second bar there would never be rendered.
+        self.footer = Container(
+            content=Column([
+                Divider(height=1, color=Colors.GREY_200),
+                self.pagination_controls,
+            ], spacing=0, tight=True),
             bgcolor=Colors.WHITE,
+            padding=Padding(0, 2, 0, 2),
         )
 
         self.loading_overlay = Container(
@@ -110,35 +122,40 @@ class TreeListView:
             visible=False,
         )
 
+        # The empty state is a direct Stack child aligned to the centre of the page
+        # area, instead of a Column sibling that would be pushed off-centre by the
+        # tree list's flexible space.
         self.container = Container(
             content=Stack([
                 Column([
                     self.loading_indicator,
                     self.tree_list,
-                    self.empty_state,
-                ], expand=True),
+                    self.footer,
+                ], expand=True, spacing=0),
+                self.empty_state,
                 self.loading_overlay,
-            ], expand=True),
+            ], expand=True, alignment=alignment.Alignment(0, 0)),
             expand=True,
             visible=True,
         )
 
     def show(self):
-        self.app.app_bar.leading = None
+        self.app.app_bar.leading = self.app.search_button
         self.app._switch_view(self.container)
-        self.app.page.bottom_appbar = self.pagination_bar
         self.app.page.update()
         invalidate_cache()
-        self.current_page = 0
+        # Keep the page the user was on; load_trees() clamps it when the list has
+        # shrunk (deleting the last tree on page 3 must not strand the view), and a
+        # new search resets it explicitly.
         self.load_trees()
 
     def show_loading_overlay(self):
         self.loading_overlay.visible = True
-        self.loading_overlay.update()
+        self._safe_update(self.loading_overlay)
 
     def hide_loading_overlay(self):
         self.loading_overlay.visible = False
-        self.loading_overlay.update()
+        self._safe_update(self.loading_overlay)
 
     def load_trees(self):
         self._is_loading = True
@@ -146,11 +163,10 @@ class TreeListView:
         self.tree_list.controls.clear()
 
         try:
-            if self.app.search_query or self.app.filter_kind or self.app.filter_status:
-                trees = search_trees(self.app.search_query, self.app.filter_kind, self.app.filter_status)
+            if self.app.search_query:
+                trees = search_trees(self.app.search_query)
             else:
-                total = count_trees()
-                trees = get_trees_slice(0, total)
+                trees = get_trees_slice(0, count_trees())
             trees = self._sort_trees(trees)
             total = len(trees)
             self._total = total
@@ -163,28 +179,25 @@ class TreeListView:
 
         self.app.tree_count_badge.content = latin_text(str(total), size=11, bold=True, color=Colors.WHITE)
         self.app.tree_count_badge.visible = total > 0
+        self._safe_update(self.app.tree_count_badge)
 
         if not total:
             self.current_page = 0
             self.tree_list.visible = False
             self.empty_state.visible = True
-            self.pagination_bar.visible = False
         else:
             total_pages = max(1, (total + self.per_page - 1) // self.per_page)
             if self.current_page >= total_pages:
                 self.current_page = total_pages - 1
             self.tree_list.visible = True
             self.empty_state.visible = False
-            self.pagination_bar.visible = True
             start = self.current_page * self.per_page
             end = min(start + self.per_page, total)
             for tree in trees[start:end]:
                 self.tree_list.controls.append(self._create_tree_card(tree))
 
         self._update_pagination(total)
-        self.app.tree_count_badge.update()
-        self.tree_list.update()
-        self.empty_state.update()
+        self._safe_update(self.tree_list, self.empty_state)
         self.hide_loading_overlay()
         self._is_loading = False
 
@@ -201,10 +214,13 @@ class TreeListView:
         self.next_btn.disabled = self.current_page >= total_pages - 1
         self.page_label_ar.value = f"{self.app.ar('page')}{self.current_page + 1} / {total_pages}"
         self.page_label_sec.value = f"{self.app.sec('page')}{self.current_page + 1} / {total_pages}"
+        # A single page needs no prev/next, but the sort control stays reachable.
+        multiple_pages = total_pages > 1
         self.pagination_controls.visible = total > 0
-        self.page_label.update()
-        self.pagination_controls.update()
-        self.pagination_bar.update()
+        self.prev_btn.visible = self.next_btn.visible = multiple_pages
+        self.page_label.visible = multiple_pages
+        self.footer.visible = total > 0
+        self._safe_update(self.page_label, self.pagination_controls, self.footer)
 
     def prev_page(self):
         if self.current_page > 0:
@@ -221,15 +237,6 @@ class TreeListView:
         self.sort_by = e.control.value or "last_visit_dt"
         self.current_page = 0
         self.load_trees()
-
-    def _photo_src(self, photo: str) -> str:
-        if not photo:
-            return ""
-        if photo.startswith(("data:", "http://", "https://")):
-            return photo
-        if "\\" in photo or (len(photo) > 2 and photo[1] == ":"):
-            return ""
-        return f"data:image/jpeg;base64,{photo}"
 
     def _create_tree_card(self, tree: dict):
         tree_code = tree.get("tree_code", "Unknown")
@@ -258,13 +265,18 @@ class TreeListView:
             border_radius=BorderRadius(12, 12, 12, 12),
         )
 
-        photo_src = self._photo_src(last_photo)
-        if photo_src:
+        thumb = photo_image(
+            last_photo,
+            fit=ft.BoxFit.COVER,
+            width=60,
+            height=60,
+        )
+        if thumb is not None:
             leading = Container(
                 width=60, height=60,
                 border_radius=BorderRadius(8, 8, 8, 8),
                 clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                content=ft.Image(src=photo_src, fit=ft.BoxFit.COVER, width=60, height=60),
+                content=thumb,
             )
         else:
             leading = Container(

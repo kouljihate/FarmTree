@@ -7,7 +7,10 @@ logger = logging.getLogger("farmtree")
 
 SETTINGS_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "settings.json")
 LANGUAGES = ("en", "fr")
-DEFAULTS = {"secondary_lang": "en"}
+# Font size steps offered in Settings, as multipliers of the design sizes.
+FONT_SCALES = (0.85, 1.0, 1.15, 1.3)
+SCALE_KEYS = {"ar": "ar_font_scale", "sec": "sec_font_scale"}
+DEFAULTS = {"secondary_lang": "en", "ar_font_scale": 1.0, "sec_font_scale": 1.0}
 
 
 def load_settings() -> dict:
@@ -23,7 +26,18 @@ def load_settings() -> dict:
         logger.warning("Failed to load local settings: %s", ex)
     if data.get("secondary_lang") not in LANGUAGES:
         data["secondary_lang"] = DEFAULTS["secondary_lang"]
+    for key in SCALE_KEYS.values():
+        data[key] = _snap_scale(data.get(key))
     return data
+
+
+def _snap_scale(value) -> float:
+    """Return the closest offered font size step, defaulting to normal."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return DEFAULTS["ar_font_scale"]
+    return min(FONT_SCALES, key=lambda step: abs(step - value))
 
 
 def save_settings(settings: dict) -> bool:
@@ -54,4 +68,20 @@ def set_secondary_lang(lang: str) -> bool:
         return False
     settings = load_settings()
     settings["secondary_lang"] = lang
+    return save_settings(settings)
+
+
+def get_font_scales() -> tuple:
+    """Return the (arabic, secondary language) font size multipliers."""
+    data = load_settings()
+    return data["ar_font_scale"], data["sec_font_scale"]
+
+
+def set_font_scale(kind: str, scale: float) -> bool:
+    """Persist a font size step for "ar" or "sec" (the second language)."""
+    key = SCALE_KEYS.get(kind)
+    if key is None:
+        return False
+    settings = load_settings()
+    settings[key] = _snap_scale(scale)
     return save_settings(settings)

@@ -1,6 +1,6 @@
 # Farm Tree Manager - AI Prompt
 
-You are working on **Farm Tree Manager** v1.22.27, a cross-platform Flet app for managing farm trees. Below are the conventions and patterns to follow.
+You are working on **Farm Tree Manager** v1.23.0, a cross-platform Flet app for managing farm trees. Below are the conventions and patterns to follow.
 
 ## Project Overview
 
@@ -14,7 +14,7 @@ app/
   config.py          # TREE_KINDS, TREE_VARIETIES, TREE_STATUSES (color-coded)
   database.py        # TinyDB CRUD operations (insert, update, search, pagination, GPS)
   logger.py          # Rotating file logger
-settings.py          # local preferences (secondary language)
+settings.py          # local preferences (secondary language, per-script font size)
 assets/fonts/        # VIP-Rawy (Arabic) + Comfortaa (Latin) fonts
 data/                # trees.json (TinyDB), settings.json, logs/, photos/ (gitignored)
 ```
@@ -31,7 +31,9 @@ data/                # trees.json (TinyDB), settings.json, logs/, photos/ (gitig
 - **Language**: UI is always bilingual — Arabic on top in `VIP-Rawy`, English or French
   below in `Comfortaa`. Use `text_pair()` (or `app.dtext()` / `app.btn_label()`); never add
   a single-language `Text` for UI copy. The secondary language is chosen in Settings and
-  saved to `data/settings.json`. The custom bottom bar is built in `main.py` because
+  saved to `data/settings.json`. Text helpers apply the Arabic / second-language font
+  size steps from Settings, so build text only through them — a bare `Text(...)`
+  ignores the setting. The custom bottom bar is built in `main.py` because
   `NavigationBarDestination.label` accepts only a string.
 
 ## Key Dependencies

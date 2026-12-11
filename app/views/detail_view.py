@@ -4,16 +4,15 @@ import tempfile
 import os
 from flet import (
     Container, Row, Column, ListView, Card, FilledButton, OutlinedButton,
-    TextButton, GridView, Image, Icon, Icons, Colors, Padding, BorderRadius,
-    Divider, alignment, BoxFit, ClipBehavior,
+    TextButton, Icon, Icons, Colors, Padding, BorderRadius,
+    Divider, alignment, ClipBehavior,
     CrossAxisAlignment, MainAxisAlignment,
 )
 from flet_audio import Audio
 from app.config import STATUS_LOOKUP
-from app.database import get_tree
 from app.views.components import (
-    build_visit_card, text_pair, latin_text, arabic_text,
-    localized_kind, localized_status,
+    build_visit_card, text_pair, arabic_text, latin_text, photo_image,
+    latin_digits, localized_kind, localized_status,
 )
 
 
@@ -35,7 +34,12 @@ class TreeDetailView:
             border_radius=BorderRadius(20, 20, 20, 20),
         )
         self.detail_notes = latin_text("", size=14, color=Colors.GREY_700)
-        self.detail_photos_grid = GridView(expand=False, max_extent=120, child_aspect_ratio=1, spacing=8, run_spacing=8)
+        # Notes is the last row of the same three-column table, but a long
+        # paragraph reads better left-aligned than centred like a short value.
+        self.detail_notes_row = self._value_row("notes_label", self.detail_notes, value_align="left")
+        # A wrapping Row, not a GridView: a scrollable grid inside the page
+        # ListView would be given unbounded height by Flutter.
+        self.detail_photos_grid = Row(spacing=8, run_spacing=8, wrap=True)
         self.detail_visits_list = Column(spacing=8)
 
         self.detail_edit_btn = FilledButton(
@@ -84,8 +88,7 @@ class TreeDetailView:
                                     self.detail_variety,
                                     self.detail_location,
                                     Row([self.detail_status_badge], alignment=MainAxisAlignment.START),
-                                    self.app.dtext("notes_label", size=13, secondary_size=10, bold=True),
-                                    self.detail_notes,
+                                    self.detail_notes_row,
                                 ], spacing=10, horizontal_alignment=CrossAxisAlignment.START),
                                 padding=Padding(16, 16, 16, 16),
                             ),
@@ -115,19 +118,61 @@ class TreeDetailView:
         self._populate(tree)
         self.app._switch_view(self.container)
         self.app.set_nav_index(0)
-        self.app.page.bottom_appbar = None
         self.app.page.update()
 
+    def _value_row(self, key: str, value_control, value_align="center"):
+        """English label at the left, value in the middle, Arabic label at the right.
+
+        The columns are `expand=1 / 2 / 1`: plenty of room for the value, and each
+        label is pinned to its own edge of the card. `value_align` is "center" for
+        short values and "left" for a paragraph such as the notes.
+        """
+        centered = value_align == "center"
+        return Row([
+            Container(
+                content=latin_text(
+                    self.app.en(key), size=12, color=Colors.GREY_600, bold=True,
+                    text_align=ft.TextAlign.LEFT,
+                ),
+                expand=1,
+                alignment=alignment.Alignment(-1, -1),
+            ),
+            Container(
+                content=value_control,
+                expand=2,
+                alignment=alignment.Alignment(0, -1) if centered else alignment.Alignment(-1, -1),
+            ),
+            Container(
+                content=arabic_text(
+                    self.app.ar(key), size=12, color=Colors.GREY_600, bold=True,
+                    text_align=ft.TextAlign.RIGHT,
+                ),
+                expand=1,
+                alignment=alignment.Alignment(1, -1),
+            ),
+        ], spacing=8, vertical_alignment=CrossAxisAlignment.START)
+
     def _field(self, key: str, value_ar: str, value_second: str, color=None):
-        return Column([
-            self.app.dtext(key, size=12, secondary_size=9, color=Colors.GREY_600, secondary_color=Colors.GREY_600, bold=True),
-            text_pair(
+        # An Arabic keyboard can store Arabic-Indic digits; a code such as
+        # S1Z2R3T4 must read the same in Arabic, so both values are normalised.
+        value_ar = latin_digits(value_ar)
+        value_second = latin_digits(value_second)
+        if value_ar == value_second:
+            # Codes, varieties and coordinates read the same in every language,
+            # so a second line would just repeat the value.
+            value = latin_text(
+                value_ar, size=15, color=color or Colors.GREY_900, bold=True,
+                text_align=ft.TextAlign.CENTER,
+            )
+        else:
+            value = text_pair(
                 value_ar, value_second, size=15, secondary_size=12,
                 color=color or Colors.GREY_900,
                 secondary_color=color or Colors.GREY_800,
                 bold=True,
-            ),
-        ], spacing=2, tight=True)
+                align=ft.TextAlign.CENTER,
+            )
+        return self._value_row(key, value)
 
     def _populate(self, tree: dict):
         kind = tree.get("kind", "")
@@ -183,11 +228,18 @@ class TreeDetailView:
             for photo in visit.get("photos", []):
                 all_photos.append(photo)
         for photo in all_photos:
-            src = f"data:image/jpeg;base64,{photo}" if not photo.startswith("data:") and not photo.startswith("/") and not photo.startswith("http") else photo
+            image = photo_image(
+                photo,
+                fit=ft.BoxFit.COVER,
+                border_radius=BorderRadius(8, 8, 8, 8),
+            )
+            if image is None:
+                continue
             self.detail_photos_grid.controls.append(
                 Container(
-                    content=Image(src=src, fit=BoxFit.COVER, border_radius=BorderRadius(8, 8, 8, 8)),
-                    width=120, height=120, border_radius=BorderRadius(8, 8, 8, 8), clip_behavior=ClipBehavior.HARD_EDGE,
+                    content=image,
+                    width=120, height=120, border_radius=BorderRadius(8, 8, 8, 8),
+                    clip_behavior=ClipBehavior.HARD_EDGE,
                 )
             )
 
@@ -237,17 +289,26 @@ class TreeDetailView:
             tmp_path = src
 
         def close_dlg(e):
-            if hasattr(self, '_audio_ctrl'):
+            ctrl = getattr(self, "_audio_ctrl", None)
+            if ctrl is not None:
                 try:
-                    self._audio_ctrl.release()
+                    ctrl.release()
                 except Exception:
                     pass
+                # Drop the player again so repeated playback cannot pile up
+                # Audio controls in the overlay.
+                try:
+                    self.app.page.overlay.remove(ctrl)
+                except ValueError:
+                    pass
+                self._audio_ctrl = None
             if tmp_path and tmp_path.startswith(tempfile.gettempdir()):
                 try:
                     os.remove(tmp_path)
                 except Exception:
                     pass
             self.app.page.pop_dialog()
+            self.app.page.update()
 
         dlg = ft.AlertDialog(
             title=self.app.dtext("playing_audio", size=16, bold=True),
@@ -266,6 +327,7 @@ class TreeDetailView:
         self.app.page.update()
 
     def _edit_current_tree(self):
-        self.app.back_btn.on_click = lambda _: self.show_tree_detail(self.app.current_tree_data) if self.app.current_tree_data else self.app.list_view.show()
-        self.app.app_bar.leading = self.app.back_btn
-        self.app.edit_view.show(self.app.current_tree_data)
+        if not self.app.current_tree_data:
+            self.app.list_view.show()
+            return
+        self.app.edit_view.show(self.app.current_tree_data, from_detail=True)
